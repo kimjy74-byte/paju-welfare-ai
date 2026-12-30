@@ -1,0 +1,1199 @@
+import {
+  ChatRichCard,
+  HealthHospitalItem,
+  QuickReply,
+  ShuttleRoute,
+  WelfareDocument,
+} from '../types/welfare';
+import { HALLUCINATION_GUARD_MESSAGE } from './geminiService';
+
+/**
+ * 파주 복지비서 상담 시나리오 엔진
+ * 1. 장제서비스: 배우자·부모·자녀 전체 지원 / 조부모·외조부모는 장제물품만 지원
+ * 2. 통근 셔틀버스: 직접 정차하지 않는 지역·목적지라도 파주시 권역 기반 최인접 정류장 자동 안내
+ * 3. 건강검진: 지역·주말·희망검사·비용 조건을 엄격하게 필터링·채점하여 상위 1~3개 병원 정밀 선별
+ */
+
+export type ScenarioId = 'funeral' | 'shuttle' | 'health' | 'childcare' | 'flu' | 'resort';
+
+export interface ScenarioSession {
+  id: ScenarioId;
+  slots: Record<string, string>;
+  pending?: string;
+}
+
+export interface TurnResult {
+  session: ScenarioSession | null;
+  text: string;
+  quickReplies: QuickReply[];
+  richCard?: ChatRichCard;
+  sourceTitles?: string[];
+}
+
+interface Opt {
+  value: string;
+  label: string;
+  keywords?: string[];
+}
+
+interface Ctx {
+  slots: Record<string, string>;
+  docs: WelfareDocument[];
+}
+
+interface Question {
+  id: string;
+  text: string;
+  options: (c: Ctx) => Opt[];
+}
+
+interface FinishResult {
+  text: string;
+  richCard?: ChatRichCard;
+  sourceTitles?: string[];
+}
+
+interface Scenario {
+  id: ScenarioId;
+  emoji: string;
+  label: string;
+  keywords: string[];
+  intro?: string;
+  questions: Question[];
+  prefill?: (text: string, docs: WelfareDocument[]) => Record<string, string>;
+  finish: (c: Ctx) => FinishResult;
+  retry?: boolean;
+}
+
+const HOME_REPLY: QuickReply = { label: '🏠 처음으로', value: 'home', kind: 'home' };
+const GUARD = HALLUCINATION_GUARD_MESSAGE;
+
+// ---------------------------------------------------------------- 공통 유틸
+const STOP_TOKENS = new Set([
+  '노선', '통합', '출발', '파주시청', '시청', '본관', '퇴근', '출근', '정문', '도착', '앞', '방면',
+]);
+
+function tokenize(s: string): string[] {
+  return s
+    .split(/[\s()·,/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !STOP_TOKENS.has(t));
+}
+
+function scoreOption(o: Opt, text: string): number {
+  let best = 0;
+  for (const k of o.keywords ?? []) {
+    if (k && text.includes(k.toLowerCase()) && k.length > best) best = k.length;
+  }
+  return best;
+}
+
+function pickByText(opts: Opt[], rawText: string): Opt | null {
+  const text = (rawText || '').toLowerCase().trim();
+  if (!text) return null;
+  const exact = opts.find((o) => o.label.toLowerCase() === text || o.value.toLowerCase() === text);
+  if (exact) return exact;
+  const scored = opts.map((o) => ({ o, s: scoreOption(o, text) })).filter((x) => x.s > 0);
+  if (scored.length === 0) return null;
+  const max = Math.max(...scored.map((x) => x.s));
+  const top = scored.filter((x) => x.s === max);
+  return top.length === 1 ? top[0].o : null;
+}
+
+function findDoc(
+  docs: WelfareDocument[],
+  category: WelfareDocument['category'],
+  pred: (d: WelfareDocument) => boolean
+) {
+  return docs.find((d) => d.category === category && pred(d));
+}
+
+function parseMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map((n) => parseInt(n, 10));
+  return Number.isNaN(h) || Number.isNaN(m) ? -1 : h * 60 + m;
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+// ============================================================================
+// 1. 장제(장례) 서비스
+// 규정: 장제서비스(의전·물품 전체) = 배우자·부모·자녀까지 / 조부모·외조부모 = 장제물품만 지원
+// ============================================================================
+const FUNERAL_STATUS: Opt[] = [
+  { value: 'civil', label: '재직 공무원', keywords: ['재직', '공무원', '일반직'] },
+  { value: 'councilor', label: '시의원', keywords: ['시의원', '시의회', '의원'] },
+  { value: 'police', label: '청원경찰', keywords: ['청원경찰', '청경'] },
+  { value: 'contract', label: '공무직·기간제', keywords: ['공무직', '기간제', '무기계약', '계약직'] },
+  { value: 'other', label: '그 외', keywords: [] },
+];
+
+type FuneralSupportTier = 'full' | 'goods_only' | 'none';
+
+const FUNERAL_RELATIONS: (Opt & { days?: number; supportTier: FuneralSupportTier })[] = [
+  {
+    value: 'parent',
+    label: '부모님',
+    days: 5,
+    supportTier: 'full',
+    keywords: ['아빠', '아버지', '어머니', '엄마', '부모님', '아버님', '어머님', '부친', '모친'],
+  },
+  {
+    value: 'spouse_parent',
+    label: '배우자의 부모님 (장인·장모·시부모)',
+    days: 5,
+    supportTier: 'full',
+    keywords: [
+      '장인', '장모', '시아버지', '시어머니', '시부모', '처부모', '처가', '시댁', '배우자의 부모',
+      '남편의 부모', '아내의 부모', '남편의 아버지', '남편의 어머니', '아내의 아버지', '아내의 어머니',
+    ],
+  },
+  {
+    value: 'spouse',
+    label: '배우자',
+    days: 5,
+    supportTier: 'full',
+    keywords: ['배우자', '남편', '아내', '와이프', '집사람'],
+  },
+  {
+    value: 'child',
+    label: '자녀',
+    days: 5,
+    supportTier: 'full',
+    keywords: ['아들', '딸', '자녀', '며느리', '사위'],
+  },
+  {
+    value: 'grandparent',
+    label: '조부모·외조부모 (장제물품만 지원)',
+    days: 3,
+    supportTier: 'goods_only',
+    keywords: ['할머니', '할아버지', '조부', '조모', '외할머니', '외할아버지', '외조부', '외조모'],
+  },
+  {
+    value: 'spouse_grandparent',
+    label: '배우자의 조부모·외조부모 (장제물품만 지원)',
+    days: 3,
+    supportTier: 'goods_only',
+    keywords: [
+      '배우자의 할머니', '배우자의 할아버지', '시할머니', '시할아버지', '남편의 할머니',
+      '남편의 할아버지', '아내의 할머니', '아내의 할아버지',
+    ],
+  },
+  {
+    value: 'sibling',
+    label: '형제·자매 (본인·배우자)',
+    days: 1,
+    supportTier: 'none',
+    keywords: ['형님', '누나', '오빠', '언니', '동생', '형제', '자매'],
+  },
+  { value: 'etc', label: '그 외 친족', supportTier: 'none', keywords: [] },
+];
+
+const funeralScenario: Scenario = {
+  id: 'funeral',
+  emoji: '🕯️',
+  label: '장례 서비스 (긴급)',
+  keywords: ['장례', '장제', '돌아가', '별세', '상조', '부고', '빈소', '임종', '상을 당', '조문', '사망', '조의금', '경조휴가'],
+  intro: '갑작스러운 일로 얼마나 경황이 없으실까요. 깊은 위로의 말씀을 드립니다.\n지원 범위를 정확히 안내해 드리기 위해 두 가지만 여쭤볼게요.\n\n',
+  questions: [
+    {
+      id: 'status',
+      text: '먼저, 현재 어떤 신분이신가요?',
+      options: () => FUNERAL_STATUS,
+    },
+    {
+      id: 'deceased',
+      text: '어느 분께서 돌아가셨나요?',
+      options: () => FUNERAL_RELATIONS,
+    },
+  ],
+  finish: ({ slots, docs }) => {
+    const doc = findDoc(docs, '장례 서비스', (d) => Boolean(d.funeralData));
+    const extraFuneralDocs = docs.filter((d) => d.category === '장례 서비스' && d.id !== doc?.id);
+    const f = doc?.funeralData;
+    if (!doc || !f) return { text: GUARD };
+
+    const rel = FUNERAL_RELATIONS.find((r) => r.value === slots.deceased);
+    const status = FUNERAL_STATUS.find((s) => s.value === slots.status);
+    const isCivil = slots.status === 'civil';
+    const tier: FuneralSupportTier = rel?.supportTier ?? 'none';
+
+    const sourceTitles = [doc.title, ...extraFuneralDocs.map((d) => d.title)];
+
+    let leave: string;
+    if (isCivil && rel?.days) {
+      leave = `**경조휴가 ${rel.days}일** (주말·공휴일 제외)을 쓰실 수 있습니다. 장례 후 30일 이내에 새올시스템에 증빙(사망진단서 또는 장례확인서)을 등록해 주세요.`;
+    } else if (isCivil) {
+      leave = `해당 관계의 경조휴가 기준은 직원복지팀 \`${f.departmentPhone}\`으로 확인해 주세요.`;
+    } else {
+      leave = `**${status?.label ?? '해당 신분'}**의 경조휴가·조의금 세부 기준은 신분별 규정에 따라 다르므로 직원복지팀 \`${f.departmentPhone}\`으로 확인해 주세요.`;
+    }
+
+    // 케이스 1: 배우자·부모·자녀 -> 장제서비스 전체 지원
+    if (tier === 'full') {
+      const text =
+        `**${rel?.label}** 상을 당하셨군요. 마음 깊이 애도를 표합니다.\n\n` +
+        `**① 장제서비스 전체 지원 대상입니다** (배우자·부모·자녀까지)\n` +
+        `장례식장을 정하기 전에 협약 상조 24시 상황실 \`${f.emergencyPhone}\`로 전화해 "파주시청 직원"이라고 말씀해 주세요. 의전팀장 출동, 장제물품(200인분), 근조기 설치까지 지원됩니다.\n\n` +
+        `**② 휴가·후속 절차**\n${leave}\n\n` +
+        `**③ 빈소가 정해지면**\n소속 부서와 직원복지팀 \`${f.departmentPhone}\`에 알려 주세요. (야간·휴일 당직실 \`031-940-4222\`)\n\n` +
+        `아래 버튼으로 바로 전화하실 수 있고, 체크리스트로 진행 상황을 확인하실 수 있습니다.`;
+
+      return {
+        text,
+        richCard: { cardType: 'funeral', funeral: f },
+        sourceTitles,
+      };
+    }
+
+    // 케이스 2: 조부모·외조부모 -> 장제물품만 지원
+    if (tier === 'goods_only') {
+      const text =
+        `**${rel?.label.replace(' (장제물품만 지원)', '')}** 상을 당하셨군요. 깊은 위로의 말씀을 드립니다.\n\n` +
+        `**① 지원 범위 안내: 장제물품만 지원**\n` +
+        `파주시청 장제서비스(상조 의전 전체)는 **배우자·부모·자녀까지**이며, **조부모(외조부모) 상의 경우 일회용 장제물품만 지원**됩니다. (상조 의전팀장 파견 제외)\n\n` +
+        `**② 장제물품 수령 및 신고 방법**\n` +
+        `빈소가 확정되면 소속 부서 서무 또는 직원복지팀 \`${f.departmentPhone}\` (야간·휴일 당직실 \`031-940-4222\`, 물품 배송 문의 \`${f.emergencyPhone}\`)으로 장례식장명과 호실을 알려주시면 장제물품을 보내드립니다.\n\n` +
+        `**③ 경조휴가**\n${leave}`;
+
+      return {
+        text,
+        richCard: {
+          cardType: 'funeral',
+          funeral: {
+            ...f,
+            providerName: '조부모상 장제물품 지원 안내',
+            supportSummary:
+              '조부모(외조부모)상은 상조 의전 서비스는 제외되며, 일회용 장제물품만 지원됩니다. 빈소 확정 후 아래 번호로 배송 요청해 주세요.',
+            benefits: [
+              '조부모·외조부모상: 일회용 장제물품 지원 (상조 의전팀장 파견 제외)',
+              '경조휴가 3일 (재직 공무원 기준, 주말·공휴일 제외)',
+              '※ 장제서비스 전체(의전+물품)는 배우자·부모·자녀까지 지원됩니다.',
+            ],
+          },
+        },
+        sourceTitles,
+      };
+    }
+
+    // 케이스 3: 형제·자매 및 그 외 친족 -> 장제서비스 미지원
+    const text =
+      `**${rel?.label ?? '가족'}** 상을 당하셨군요. 깊은 위로의 말씀을 드립니다.\n\n` +
+      `**① 장제서비스 지원 대상 안내**\n` +
+      `파주시청 장제서비스는 **배우자·부모·자녀까지** 전체 지원되며, **조부모(외조부모)는 장제물품만 지원**됩니다. 따라서 **${rel?.label ?? '해당 관계'}** 상은 장제서비스 지원 대상에 해당하지 않습니다.\n\n` +
+      `**② 경조휴가 및 문의**\n${leave}`;
+
+    return {
+      text,
+      sourceTitles,
+    };
+  },
+};
+
+// ============================================================================
+// 2. 통근 셔틀버스 — 2027년 공식 21개 노선(출근 1~13, 퇴근 14~21) + 최인접 정류장 자동 매칭
+// ============================================================================
+interface NearbyPlaceMapping {
+  keywords: string[];
+  placeLabel: string;
+  amRouteId: string;
+  amStation: string;
+  pmRouteId?: string;
+  pmStation?: string;
+  note: string;
+}
+
+const PAJU_NEAREST_STOP_MAP: NearbyPlaceMapping[] = [
+  // 야당역·운정호수공원·와동동 -> 와석초교/한빛중(출근5), 한빛중/와석초(퇴근15)
+  {
+    keywords: ['야당역', '야당동', '야당', '운정호수공원', '호수공원'],
+    placeLabel: '야당·운정호수공원 방면',
+    amRouteId: 'am-5',
+    amStation: '와석초교 버스정류장',
+    pmRouteId: 'pm-15',
+    pmStation: '와석초교 버스정류장',
+    note: '야당역·호수공원 방면에서 가장 가까운 정류장은 와석초교·한빛중학교 정류장입니다.',
+  },
+  // 운정역·가람마을·와동 -> 가람9단지(출근4/7), 가람1단지(퇴근14/19)
+  {
+    keywords: ['운정역', '와동동', '와동', '운정1동', '운정2동', '가람도서관', '가람마을'],
+    placeLabel: '운정역·가람마을 방면',
+    amRouteId: 'am-4',
+    amStation: '가람9단지 휴튼',
+    pmRouteId: 'pm-14',
+    pmStation: '가람1단지',
+    note: '운정역·가람마을 권역에서 가장 가까운 정류장입니다.',
+  },
+  // 한울마을 -> 출근6 / 퇴근15·19
+  {
+    keywords: ['한울도서관', '한울마을', '한울'],
+    placeLabel: '한울마을 방면',
+    amRouteId: 'am-6',
+    amStation: '한울1단지 아이파크',
+    pmRouteId: 'pm-15',
+    pmStation: '한울2,3단지',
+    note: '한울마을 권역 최인접 정류장입니다.',
+  },
+  // 일산·대화·주엽·탄현·백석·고양 -> 출근12(대화역 6번출구) / 퇴근21(대화역)
+  {
+    keywords: ['일산', '대화역', '대화동', '주엽', '탄현역', '덕이', '백석', '마두', '정발산', '고양', '킨텍스'],
+    placeLabel: '일산·대화 방면',
+    amRouteId: 'am-12',
+    amStation: '대화역 6번출구',
+    pmRouteId: 'pm-21',
+    pmStation: '대화역',
+    note: '일산권에서는 대화역 정류장(출근 12노선 / 퇴근 21노선)이 가장 가깝습니다.',
+  },
+  // 교하·청석·숲속길·심학산·출판단지·동패 -> 출근11(교하중앙공원) / 퇴근18(책향기13단지·교하중앙공원)
+  {
+    keywords: ['교하', '교하동', '청석마을', '숲속길', '심학산', '출판단지', '롯데아울렛', '동패', '문발'],
+    placeLabel: '교하·동패·출판단지 방면',
+    amRouteId: 'am-11',
+    amStation: '교하중앙공원 버스정류장',
+    pmRouteId: 'pm-18',
+    pmStation: '책향기13단지(교하중앙공원)',
+    note: '교하 생활권에서 가장 가까운 정류장은 교하중앙공원·교하 중심상가 정류장입니다.',
+  },
+  // 산내·홈플러스 -> 출근8 / 퇴근20
+  {
+    keywords: ['산내마을', '산내', '홈플러스', '운정3동'],
+    placeLabel: '산내마을 방면',
+    amRouteId: 'am-8',
+    amStation: '산내3단지',
+    pmRouteId: 'pm-20',
+    pmStation: '산내3단지 센트레빌',
+    note: '산내마을(1·3·6·9·10단지) 전용 노선(출근8 / 퇴근20)이 운행됩니다.',
+  },
+  // 초롱꽃·목동동 -> 출근10 / 퇴근17
+  {
+    keywords: ['초롱꽃', '목동동', '운정5동'],
+    placeLabel: '초롱꽃마을 방면',
+    amRouteId: 'am-10',
+    amStation: '초롱꽃 7,8단지 중흥',
+    pmRouteId: 'pm-17',
+    pmStation: '초롱꽃8단지 중흥',
+    note: '초롱꽃마을은 출근9·10노선과 퇴근17노선이 정차합니다.',
+  },
+  // 물향기·해오름·GTX 운정중앙역·다율 -> 출근13 / 퇴근16·20
+  {
+    keywords: ['gtx', '운정중앙', '운정4동', '운정6동', '물향기', '해오름', '다율'],
+    placeLabel: '운정중앙역·물향기·해오름 방면',
+    amRouteId: 'am-13',
+    amStation: '운정중앙역 지상(3단지 방면)',
+    pmRouteId: 'pm-16',
+    pmStation: '물향기마을3,9단지',
+    note: '운정중앙역·물향기·해오름 권역은 출근13노선과 퇴근16·20노선이 가장 가깝습니다.',
+  },
+  // 조리읍·봉일천·금촌·아동동·탄현면·헤이리 -> 금촌 로터리 / 금촌역
+  {
+    keywords: ['조리읍', '조리', '봉일천', '탄현면', '탄현', '헤이리', '프로방스', '법흥리', '통일동산', '아동동', '새꽃마을', '후곡마을', '금촌'],
+    placeLabel: '금촌·조리·탄현 방면',
+    amRouteId: 'am-4',
+    amStation: '금촌 로터리 우리은행',
+    pmRouteId: 'pm-19',
+    pmStation: '금촌역',
+    note: '금촌·조리·탄현 방면에서는 금촌 로터리 우리은행(출근4·5·6·7·8·11노선 경유) 또는 금촌역이 가장 가깝습니다.',
+  },
+  // 금릉 -> 퇴근19 금릉역 / 출근 금촌 로터리
+  {
+    keywords: ['금릉', '금릉역', '로데오', '금화초'],
+    placeLabel: '금릉 방면',
+    amRouteId: 'am-1',
+    amStation: '중앙도서관 정문',
+    pmRouteId: 'pm-19',
+    pmStation: '금릉역',
+    note: '금릉 권역은 출근 시 중앙도서관/금촌 로터리, 퇴근 시 퇴근19노선 금릉역 정차가 가장 가깝습니다.',
+  },
+  // 광탄·법원 -> 출근2노선(시청-광탄-법원)
+  {
+    keywords: ['광탄', '광탄면', '법원읍', '법원리', '법원'],
+    placeLabel: '광탄·법원 방면',
+    amRouteId: 'am-2',
+    amStation: '광탄면행복센터',
+    note: '광탄·법원 방면은 출근2노선(금촌역-시청별관-광탄면행복센터-법원읍행복센터)이 운행됩니다.',
+  },
+  // 적성·파평 -> 출근1노선 / 퇴근19노선
+  {
+    keywords: ['적성', '적성면', '파평', '파평면', '농기계'],
+    placeLabel: '파평·적성 방면',
+    amRouteId: 'am-1',
+    amStation: '적성면행복센터',
+    pmRouteId: 'pm-19',
+    pmStation: '적성면행복센터',
+    note: '파평·적성 방면은 출근1노선과 퇴근19노선이 직접 운행됩니다.',
+  },
+  // 파주읍·파주역·선유리·당동리·문산·임진각 -> 출근3노선(문산-시청)
+  {
+    keywords: ['파주읍', '파주역', '연풍리', '봉암리', '선유리', '당동리', '당동', '임진각', '문산'],
+    placeLabel: '문산·파주읍 방면',
+    amRouteId: 'am-3',
+    amStation: '문산역 정류장',
+    pmRouteId: 'pm-19',
+    pmStation: '문산역',
+    note: '문산·파주읍 방면은 출근3노선(문산역·봉암4리 경유)과 퇴근19노선(문산역)이 가장 가깝습니다.',
+  },
+  // 월롱·LG디스플레이 -> 출근3노선(월롱역 맞은편)
+  {
+    keywords: ['월롱', '월롱면', 'lg', '엘지', '디스플레이', '영태리', '위전리', '서영대'],
+    placeLabel: '월롱·산업단지 방면',
+    amRouteId: 'am-3',
+    amStation: '월롱역 맞은편',
+    pmRouteId: 'pm-19',
+    pmStation: '금촌역',
+    note: '월롱 방면은 출근3노선(월롱역 맞은편 08:15)이 가장 가깝습니다.',
+  },
+];
+
+function shuttleRoutes(docs: WelfareDocument[]): { routes: ShuttleRoute[]; doc?: WelfareDocument } {
+  const doc = findDoc(docs, '통근 셔틀버스', (d) => Boolean(d.shuttleData));
+  return { routes: doc?.shuttleData?.routes ?? [], doc };
+}
+
+/**
+ * 입력 텍스트에서 (1) 실제 노선 정류장 정확 일치 또는 (2) 파주시 최인접 정류장을 찾음 (출근/퇴근 모두 지원)
+ */
+function resolveNearestShuttleStop(
+  rawText: string,
+  routes: ShuttleRoute[],
+  preferredDir?: '출근' | '퇴근'
+): {
+  route: ShuttleRoute;
+  station: string;
+  direction: 'am' | 'pm';
+  isExact: boolean;
+  placeLabel?: string;
+  note?: string;
+} | null {
+  const t = rawText.toLowerCase().trim();
+  if (!t) return null;
+
+  const isPmExplicit =
+    preferredDir === '퇴근' ||
+    t.includes('퇴근') ||
+    t.includes('집에 가') ||
+    t.includes('집으로');
+  const targetDir: '출근' | '퇴근' = isPmExplicit ? '퇴근' : '출근';
+  const dirRoutes = routes.filter((r) => r.direction === targetDir);
+
+  // 1단계: 해당 방향 실제 정류장 이름 정확/부분 일치 (단순 "파주시청" 단독은 제외)
+  // 사용자 입력의 단어(예: "운정자이", "휴튼", "아이파크")가 정류장명에 포함되는 양방향 매칭 지원
+  const QUERY_IGNORE = new Set([
+    '통근버스', '통근버스가', '셔틀버스', '셔틀버스가', '통근', '셔틀', '버스', '버스가',
+    '출근', '출근길', '퇴근', '퇴근길', '파주시청', '시청', '가는', '어디', '어디서',
+    '몇시', '몇시야', '안와', '안와요', '앞인데', '앞에서', '타려면', '타야', '알려줘', '노선',
+  ]);
+  const userWords = t
+    .replace(/[?!.,]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/(에서|으로|까지|인데|앞에|앞|가|은|는|이|을|를|도)$/g, '').trim())
+    .filter((w) => w.length >= 2 && !QUERY_IGNORE.has(w) && !QUERY_IGNORE.has(w + '가'));
+
+  let exactHit: { route: ShuttleRoute; station: string; len: number } | null = null;
+  for (const r of dirRoutes) {
+    for (const s of r.stops) {
+      if (s.station === '파주시청' || s.station.startsWith('파주시청(')) continue;
+      const cleanStation = s.station.toLowerCase();
+      const stationCompact = cleanStation.replace(/\s+/g, '');
+      const tokens = [cleanStation, ...tokenize(s.station).map((x) => x.toLowerCase())];
+      for (const tok of tokens) {
+        if (tok.length >= 2 && t.includes(tok) && (!exactHit || tok.length > exactHit.len)) {
+          exactHit = { route: r, station: s.station, len: tok.length };
+        }
+      }
+      // 양방향 부분 일치: 사용자가 "운정자이"처럼 정류장 이름 일부를 줄여 말한 경우
+      for (const uw of userWords) {
+        if (uw.length >= 3 && stationCompact.includes(uw) && (!exactHit || uw.length > exactHit.len)) {
+          exactHit = { route: r, station: s.station, len: uw.length };
+        }
+      }
+    }
+  }
+  if (exactHit) {
+    return {
+      route: exactHit.route,
+      station: exactHit.station,
+      direction: targetDir === '퇴근' ? 'pm' : 'am',
+      isExact: true,
+    };
+  }
+
+  // 2단계: 파주시 권역·지명 근접 매핑에서 가장 긴 키워드 매칭
+  let nearHit: { map: NearbyPlaceMapping; len: number } | null = null;
+  for (const m of PAJU_NEAREST_STOP_MAP) {
+    for (const kw of m.keywords) {
+      if (t.includes(kw.toLowerCase()) && (!nearHit || kw.length > nearHit.len)) {
+        nearHit = { map: m, len: kw.length };
+      }
+    }
+  }
+  if (nearHit) {
+    const usePm = targetDir === '퇴근' && nearHit.map.pmRouteId;
+    const wantedRouteId = usePm ? nearHit.map.pmRouteId! : nearHit.map.amRouteId;
+    const wantedStation = usePm ? nearHit.map.pmStation! : nearHit.map.amStation;
+    const targetRoute =
+      routes.find((r) => r.routeId === wantedRouteId) || dirRoutes[0];
+    if (targetRoute) {
+      const targetStop =
+        targetRoute.stops.find((s) => s.station === wantedStation) || targetRoute.stops[0];
+      if (targetStop) {
+        return {
+          route: targetRoute,
+          station: targetStop.station,
+          direction: targetRoute.direction === '퇴근' ? 'pm' : 'am',
+          isExact: false,
+          placeLabel: nearHit.map.placeLabel,
+          note: nearHit.map.note,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+const shuttleScenario: Scenario = {
+  id: 'shuttle',
+  emoji: '🚌',
+  label: '통근 셔틀버스',
+  keywords: ['셔틀', '통근', '버스', '통근차', '정류장', '출근길', '퇴근길'],
+  intro: '2027년 파주시청 통근버스 안내해 드릴게요.\n',
+  prefill: (text, docs): Record<string, string> => {
+    const t = text.toLowerCase();
+    const result: Record<string, string> = {};
+    const { routes } = shuttleRoutes(docs);
+
+    const wantsPm = t.includes('퇴근') || t.includes('집에 가') || t.includes('집으로');
+
+    // 1순위: 실제 정류장(줄임말 포함, 예: "운정자이") 또는 구체적 인근 지명 매칭
+    const resolved = resolveNearestShuttleStop(text, routes, wantsPm ? '퇴근' : '출근');
+    if (resolved) {
+      result.direction = resolved.direction;
+      result.route = resolved.route.routeId;
+      result.stop = resolved.station;
+      if (!resolved.isExact) {
+        result.nearestPlace = resolved.placeLabel || text;
+        result.nearestNote = resolved.note || '';
+      }
+      return result;
+    }
+
+    // 2순위: 구체적 정류장 없이 "운정" 등 광역 명칭만 말한 경우 방향만 설정 후 노선 선택 질문
+    if (wantsPm) {
+      result.direction = 'pm';
+    } else if (t.includes('운정') || t.includes('시청 가는') || t.includes('시청가는') || t.includes('출근')) {
+      result.direction = 'am';
+    }
+    return result;
+  },
+  questions: [
+    {
+      id: 'direction',
+      text: '출근길인가요, 퇴근길인가요? (출발지나 목적지 동네·단지·역 이름을 바로 입력하셔도 가장 가까운 노선을 찾아드려요!)',
+      options: () => [
+        { value: 'am', label: '출근 (시청·읍면동으로)', keywords: ['시청 가는', '시청가는', '출근', '시청으로', '타고 가'] },
+        { value: 'pm', label: '퇴근 (집으로)', keywords: ['퇴근', '집에 가', '집으로', '시청에서'] },
+      ],
+    },
+    {
+      id: 'route',
+      text: '어느 노선을 이용하시나요? (찾으시는 아파트·동네 이름을 바로 입력하시면 가장 가까운 노선과 정류장을 바로 안내해 드립니다)',
+      options: ({ slots, docs }) => {
+        const dir: '출근' | '퇴근' = slots.direction === 'pm' ? '퇴근' : '출근';
+        const all: Opt[] = shuttleRoutes(docs)
+          .routes.filter((r) => r.direction === dir)
+          .map((r) => ({
+            value: r.routeId,
+            label: r.routeName,
+            keywords: [...tokenize(r.routeName), ...r.stops.flatMap((s) => tokenize(s.station))],
+          }));
+        const hint = (slots._text || '').toLowerCase();
+        const hinted = hint ? all.filter((o) => scoreOption(o, hint) > 0) : [];
+        return hinted.length > 0 ? hinted : all;
+      },
+    },
+    {
+      id: 'stop',
+      text: '어느 정류장에서 타시거나 내리시나요?',
+      options: ({ slots, docs }) => {
+        if (!slots.route) return [];
+        const route = shuttleRoutes(docs).routes.find((r) => r.routeId === slots.route);
+        if (!route) return [];
+        const filtered = route.stops.filter(
+          (s) => !(route.direction === '출근' && s.station === '파주시청')
+        );
+        return filtered.map((s) => ({
+          value: s.station,
+          label: `${s.station} (${s.time})`,
+          keywords: tokenize(s.station),
+        }));
+      },
+    },
+  ],
+  finish: ({ slots, docs }) => {
+    const { routes, doc } = shuttleRoutes(docs);
+    if (!doc?.shuttleData) return { text: GUARD };
+    const sd = doc.shuttleData;
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowLabel = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const weekend = now.getDay() === 0 || now.getDay() === 6;
+
+    const route = routes.find((r) => r.routeId === slots.route);
+    if (!route) {
+      const dir: '출근' | '퇴근' = slots.direction === 'pm' ? '퇴근' : '출근';
+      const fallbackRoutes = routes.filter((r) => r.direction === dir);
+      if (fallbackRoutes.length === 0) return { text: GUARD };
+      return {
+        text: `**${dir} 통근버스 전체 노선**입니다. 아래 카드에서 원하시는 노선을 선택해 정류장별 시각을 확인하세요.\n\n${sd.notice}`,
+        richCard: { cardType: 'shuttle', shuttle: { routes: fallbackRoutes, notice: sd.notice, contactPhone: sd.contactPhone } },
+        sourceTitles: [doc.title],
+      };
+    }
+
+    const stop = route.stops.find((s) => s.station === slots.stop);
+    const first = route.stops[0];
+    const last = route.stops[route.stops.length - 1];
+
+    if (!stop) {
+      const lines = route.stops.map((s) => `- **${s.time}** ${s.station} (${s.landmark})`).join('\n');
+      return {
+        text: `**${route.routeName}** 시간표입니다.\n- 차량/기사님: ${route.vehicleInfo}\n\n${lines}`,
+        richCard: { cardType: 'shuttle', shuttle: { routes: [route], notice: sd.notice, contactPhone: sd.contactPhone } },
+        sourceTitles: [doc.title],
+      };
+    }
+
+    const checkTime = route.direction === '퇴근' ? first.time : stop.time;
+    const diff = parseMinutes(checkTime) - nowMin;
+    let when: string;
+    if (weekend) when = '오늘은 주말이라 운행하지 않습니다. (평일 운행)';
+    else if (diff > 0) when = `현재 ${nowLabel} 기준 **${diff}분 후** 출발합니다.`;
+    else if (diff === 0) when = `**지금 출발**하는 시각입니다.`;
+    else when = `오늘 이 시각 버스는 이미 지나갔습니다. 다음 평일 같은 시각에 이용하시면 됩니다.`;
+
+    const nearestBanner = slots.nearestPlace
+      ? `말씀하신 **${slots.nearestPlace}**에 직접 정차하는 노선은 없지만, 가장 가까운 **${route.routeName} · ${stop.station}**을 안내해 드립니다.\n${slots.nearestNote ? `(${slots.nearestNote})\n\n` : '\n'}`
+      : `**${route.routeName}** · **${stop.station}** 안내입니다.\n\n`;
+
+    const driverPhoneMatch = route.vehicleInfo.match(/010-\d{3,4}-\d{4}/);
+    const vehicleLine = driverPhoneMatch
+      ? `${route.vehicleInfo.replace(driverPhoneMatch[0], `\`${driverPhoneMatch[0]}\``)} (번호 터치 시 바로 통화)`
+      : route.vehicleInfo;
+
+    const detailLines =
+      route.direction === '퇴근'
+        ? `- 출발지: **${first.station}** (**${first.time}** 출발)\n` +
+          `- 하차 정류장: **${stop.station}** (예정 **${stop.time}** · ${stop.landmark})\n` +
+          `- 차량/기사님: ${vehicleLine}\n` +
+          `- 운행 상태: ${when}`
+        : `- 탑승 정류장: **${stop.station}** (${stop.landmark})\n` +
+          `- 정차 시각: **${stop.time}**\n` +
+          `- 종점 도착 예정: **${last.time}** (${last.station})\n` +
+          `- 차량/기사님: ${vehicleLine}\n` +
+          `- 운행 상태: ${when}`;
+
+    return {
+      text: `${nearestBanner}${detailLines}\n\n${sd.notice}`,
+      richCard: {
+        cardType: 'shuttle',
+        shuttle: {
+          routes: [route],
+          notice: sd.notice,
+          contactPhone: sd.contactPhone,
+          boardingStation: stop.station,
+        },
+      },
+      sourceTitles: [doc.title],
+    };
+  },
+  retry: true,
+};
+
+// ============================================================================
+// 3. 건강검진 — 조건별 엄격 필터링 + 정밀 가중치 선별 알고리즘
+// ============================================================================
+const EXAM_KW: Record<string, string[]> = {
+  endo: ['수면내시경', '내시경', '대장'],
+  ultra: ['초음파'],
+  mri: ['mri', 'mra', '뇌'],
+  heart: ['심장', '관상동맥', '심혈관'],
+  cost: ['무료', '0원', '추가비용 없', '가성비', '본인부담 없'],
+};
+
+const EXAM_LABEL: Record<string, string> = {
+  endo: '위·대장 수면내시경',
+  ultra: '정밀 초음파',
+  mri: '뇌 MRI·MRA',
+  heart: '심장 정밀검사',
+  cost: '본인부담 0원(가성비)',
+};
+
+function matchesHospitalRegion(h: HealthHospitalItem, regionKey: string): boolean {
+  if (!regionKey || regionKey === 'any') return true;
+  const r = h.region.toLowerCase();
+  if (regionKey === 'paju') return r.includes('파주') || r.includes('금촌') || r.includes('문산');
+  if (regionKey === 'ilsan') return r.includes('일산') || r.includes('고양') || r.includes('대화') || r.includes('백석') || r.includes('화정');
+  if (regionKey === 'seoul') return r.includes('서울') || r.includes('시청역') || r.includes('강남');
+  return true;
+}
+
+function hospitalSupportsSaturday(h: HealthHospitalItem): boolean {
+  const w = h.weekendAvailable;
+  return (w.includes('토요일') || w.includes('주말 가능')) && !w.includes('불가') && !w.includes('미운영');
+}
+
+function evaluateHospitalExam(
+  h: HealthHospitalItem,
+  examKey: string
+): { score: number; matched: boolean; reason?: string; caveat?: string } {
+  const opt = h.optionalItems.toLowerCase();
+  const cost = h.costInfo.toLowerCase();
+  const high = h.highlights.toLowerCase();
+  const all = `${opt} ${cost} ${high}`;
+
+  if (examKey === 'endo') {
+    const hasBoth = all.includes('대장') && all.includes('수면');
+    if (hasBoth) {
+      if (cost.includes('대장 수면 선택 시에도 본인부담 0원') || opt.includes('추가금 없음')) {
+        return { score: 10, matched: true, reason: '대장 수면내시경 추가비용 0원' };
+      }
+      if (all.includes('용종') || cost.includes('본인부담 5만원') || cost.includes('본인부담 6만원')) {
+        return { score: 9, matched: true, reason: '위·대장 동시 수면내시경 특화 (본인부담 5~6만원대)' };
+      }
+      if (cost.includes('+7만원')) {
+        return { score: 7, matched: true, reason: '위·대장 동시 수면내시경 가능 (대장 +7만원)' };
+      }
+      return { score: 5, matched: true, reason: '위·대장 수면내시경 가능' };
+    }
+    return { score: 0, matched: false, caveat: '대장 수면내시경 정보 미확인' };
+  }
+
+  if (examKey === 'ultra') {
+    const targets = ['갑상선', '경동맥', '유방', '하복부', '전립선', '심장', '골반'];
+    const cnt = targets.filter((t) => opt.includes(t)).length;
+    if (cnt >= 3) return { score: 9, matched: true, reason: `다부위 정밀 초음파 선택 폭 우수 (${cnt}종)` };
+    if (cnt >= 1) return { score: 6, matched: true, reason: `선택 초음파 가능 (${cnt}종)` };
+    return { score: 1, matched: false, caveat: '기본 상복부 초음파 위주' };
+  }
+
+  if (examKey === 'mri') {
+    if (all.includes('mri') || all.includes('mra')) {
+      return { score: 10, matched: true, reason: '뇌 MRI/MRA 정밀검사 가능' };
+    }
+    if (all.includes('뇌ct') || all.includes('뇌·폐 ct') || all.includes('ct')) {
+      return { score: 3, matched: false, caveat: '뇌 MRI 미포함 (CT만 선택 가능)' };
+    }
+    return { score: 0, matched: false, caveat: 'MRI/MRA 미지원' };
+  }
+
+  if (examKey === 'heart') {
+    if (all.includes('심장초음파') || all.includes('관상동맥') || all.includes('심혈관')) {
+      return { score: 10, matched: true, reason: '심장초음파·관상동맥 정밀 특화' };
+    }
+    return { score: 0, matched: false, caveat: '심장 정밀초음파 특화 항목 없음' };
+  }
+
+  if (examKey === 'cost') {
+    if (cost.includes('100% 충당') || (cost.includes('0원') && !cost.includes('기본 협약 35만원'))) {
+      return { score: 10, matched: true, reason: '시청 지원금 내 본인부담 0원' };
+    }
+    if (cost.includes('5만원')) {
+      return { score: 5, matched: true, reason: '소액 본인부담(5만원)' };
+    }
+    return { score: 0, matched: false, caveat: '기본 또는 선택 시 추가비용 발생' };
+  }
+
+  return { score: 0, matched: true };
+}
+
+const healthScenario: Scenario = {
+  id: 'health',
+  emoji: '🏥',
+  label: '건강검진 병원 추천',
+  keywords: ['검진', '내시경', '초음파', 'mri', 'mra', '협약병원', '건강검진'],
+  intro: '조건에 딱 맞는 협약 검진병원만 엄선해 드릴게요.\n',
+  prefill: (text): Record<string, string> => {
+    const t = text.toLowerCase();
+    const hit = Object.keys(EXAM_KW).filter((k) => EXAM_KW[k].some((kw) => t.includes(kw)));
+    return hit.length > 0 ? { exam: hit.join(',') } : {};
+  },
+  questions: [
+    {
+      id: 'region',
+      text: '어느 지역 병원이 편하세요?',
+      options: () => [
+        { value: 'paju', label: '파주', keywords: ['파주', '금촌', '가까운'] },
+        { value: 'ilsan', label: '일산', keywords: ['일산', '대화', '백석', '식사동', '화정'] },
+        { value: 'seoul', label: '서울', keywords: ['서울', '시청역'] },
+        { value: 'any', label: '지역 상관없어요', keywords: ['상관없', '아무', '전체'] },
+      ],
+    },
+    {
+      id: 'exam',
+      text: '가장 중요하게 보시는 검사나 조건은 무엇인가요?',
+      options: () => [
+        { value: 'endo,ultra', label: '위·대장 수면내시경 + 초음파', keywords: ['내시경이랑 초음파', '수면내시경 + 초음파'] },
+        { value: 'endo', label: '위·대장 수면내시경', keywords: ['내시경', '대장', '수면'] },
+        { value: 'mri', label: '뇌 MRI·MRA 정밀', keywords: ['mri', 'mra', '뇌'] },
+        { value: 'heart', label: '심장 정밀검사', keywords: ['심장', '심혈관', '관상동맥'] },
+        { value: 'cost', label: '본인부담 0원 (가성비)', keywords: ['0원', '무료', '가성비', '비용'] },
+        { value: 'none', label: '기본 종합검진', keywords: ['기본', '종합', '없어', '상관'] },
+      ],
+    },
+    {
+      id: 'weekend',
+      text: '토요일 검진이 꼭 필요하신가요?',
+      options: () => [
+        { value: 'sat', label: '네, 토요일에 받아야 해요', keywords: ['토요일', '주말'] },
+        { value: 'weekday', label: '평일도 괜찮아요', keywords: ['평일', '상관'] },
+      ],
+    },
+  ],
+  finish: ({ slots, docs }) => {
+    const hospitals: HealthHospitalItem[] = [];
+    const titles: string[] = [];
+    for (const d of docs) {
+      if (d.category === '건강검진(병원별)' && d.hospitalData?.length) {
+        hospitals.push(...d.hospitalData);
+        titles.push(d.title);
+      }
+    }
+    if (hospitals.length === 0) return { text: GUARD };
+
+    const exams = (slots.exam || '').split(',').filter((k) => k && k !== 'none');
+    const regionKey = slots.region || 'any';
+    const regionWord =
+      regionKey === 'paju' ? '파주' : regionKey === 'ilsan' ? '일산' : regionKey === 'seoul' ? '서울' : '';
+    const wantSat = slots.weekend === 'sat';
+
+    const evaluated = hospitals.map((h) => {
+      const regionOk = matchesHospitalRegion(h, regionKey);
+      const satOk = !wantSat || hospitalSupportsSaturday(h);
+      const examResults = exams.map((e) => evaluateHospitalExam(h, e));
+      const allExamsOk = examResults.every((r) => r.matched);
+
+      const reasons: string[] = [];
+      const caveats: string[] = [];
+
+      if (regionWord) {
+        if (regionOk) reasons.push(`${regionWord} 권역`);
+        else caveats.push(`요청 지역(${regionWord}) 외 권역: ${h.region}`);
+      }
+      if (wantSat) {
+        if (satOk) reasons.push('토요일 오전 검진 가능');
+        else caveats.push('평일만 가능 (토요일 미운영)');
+      }
+      for (const er of examResults) {
+        if (er.reason) reasons.push(er.reason);
+        if (er.caveat) caveats.push(er.caveat);
+      }
+
+      const examScoreSum = examResults.reduce((acc, r) => acc + r.score, 0);
+      const zeroCostBonus = h.costInfo.includes('본인부담 0원') || h.costInfo.includes('추가금 없음') ? 1 : 0;
+
+      // 티어 산정: 1 = 모든 필수 조건 완벽 일치, 2 = 지역·주말 중 1개만 차이, 3 = 그 외
+      let tier = 3;
+      if (regionOk && satOk && allExamsOk) tier = 1;
+      else if (satOk && allExamsOk) tier = 2; // 주말·검사는 맞지만 인접 지역 대안
+      else if (regionOk && satOk) tier = 2; // 지역·주말은 맞지만 검사 일부 차이
+
+      const totalScore = examScoreSum + (regionOk ? 8 : 0) + (satOk ? 8 : -10) + zeroCostBonus;
+
+      return { h, tier, totalScore, regionOk, satOk, allExamsOk, reasons, caveats };
+    });
+
+    // 1순위: 완벽 일치(tier 1)만 선별!
+    const tier1 = evaluated
+      .filter((x) => x.tier === 1)
+      .sort((a, b) => b.totalScore - a.totalScore);
+
+    let finalPicks = tier1.slice(0, 3);
+    let fallbackNotice = '';
+
+    // 완벽 일치 병원이 0곳일 때만 가장 조건이 가까운 대안(주말 필수 조건 최우선 유지!)을 투명하게 제시
+    if (finalPicks.length === 0) {
+      const tier2 = evaluated
+        .filter((x) => x.tier === 2)
+        .sort((a, b) => b.totalScore - a.totalScore);
+
+      if (tier2.length > 0) {
+        finalPicks = tier2.slice(0, 2);
+        if (regionWord && wantSat) {
+          fallbackNotice = `\n\n※ **안내:** 현재 등록된 **${regionWord}** 권역 협약병원 중에는 토요일 검진이 가능한 곳이 없어, **토요일 검진이 가능한 가장 가까운 대안 병원**을 선별했습니다.`;
+        } else {
+          fallbackNotice = `\n\n※ **안내:** 입력하신 모든 조건을 100% 동시에 만족하는 병원이 없어, 핵심 조건에 가장 가까운 대안 병원을 선별했습니다.`;
+        }
+      } else {
+        finalPicks = evaluated.sort((a, b) => b.totalScore - a.totalScore).slice(0, 2);
+        fallbackNotice = `\n\n※ **안내:** 선택하신 조건을 모두 충족하는 협약병원이 등록 자료에 없어, 참고하실 수 있는 상위 병원을 안내합니다.`;
+      }
+    }
+
+    const cond =
+      [
+        regionWord ? `${regionWord} 지역` : '전체 지역',
+        exams.length ? exams.map((e) => EXAM_LABEL[e]).join(' + ') : '기본 종합검진',
+        wantSat ? '토요일 검진 필수' : '평일/주말 무관',
+      ].join(' · ');
+
+    const lines = finalPicks.map((x, i) => {
+      const okLine = x.reasons.length ? `\n   - ✅ 일치 조건: ${x.reasons.join(', ')}` : '';
+      const caveatLine = x.caveats.length ? `\n   - ⚠️ 참고 사항: ${x.caveats.join(', ')}` : '';
+      return `${i + 1}. **${x.h.hospitalName}** (${x.h.region})${okLine}${caveatLine}\n   - 비용: ${x.h.costInfo}\n   - 주말: ${x.h.weekendAvailable}`;
+    });
+
+    const countLabel =
+      tier1.length > 0
+        ? `조건에 정확히 맞는 **${finalPicks.length}개 협약병원**을 선별했습니다.`
+        : `조건에 가장 가까운 **대안 병원 ${finalPicks.length}곳**을 선별했습니다.`;
+
+    return {
+      text: `**[${cond}]** 기준으로 ${countLabel}\n\n${lines.join('\n\n')}${fallbackNotice}\n\n예약하실 때 **"파주시청 직원 협약 검진"**이라고 말씀해 주세요.`,
+      richCard: { cardType: 'health_checkup', hospitals: finalPicks.map((x) => x.h) },
+      sourceTitles: titles,
+    };
+  },
+  retry: true,
+};
+
+// ============================================================================
+// 4. 출산·육아
+// ============================================================================
+const PHASE_META: Record<string, { label: string; keywords: string[] }> = {
+  '출산 전': { label: '출산 전 (임신 중)', keywords: ['임신', '출산 전', '태아', '임산부', '모성보호'] },
+  '출산 직후': { label: '출산 직후', keywords: ['출산했', '출산 직후', '낳았', '출산휴가', '배우자 출산', '출산축하'] },
+  '복직 전': { label: '복직 전·육아기', keywords: ['복직', '육아휴직', '어린이집', '육아시간', '육아기'] },
+};
+
+const childcareScenario: Scenario = {
+  id: 'childcare',
+  emoji: '👶',
+  label: '출산·육아 지원',
+  keywords: ['출산', '육아', '임신', '모성보호', '어린이집', '육아시간', '육아휴직', '복직'],
+  intro: '출산·육아 지원을 안내해 드릴게요.\n',
+  questions: [
+    {
+      id: 'phase',
+      text: '지금 어느 시기이신가요?',
+      options: ({ docs }) => {
+        const doc = findDoc(docs, '출산·육아', (d) => Boolean(d.childcareData));
+        return (doc?.childcareData?.phases ?? []).map((p) => ({
+          value: p.phase,
+          label: PHASE_META[p.phase]?.label ?? p.phase,
+          keywords: PHASE_META[p.phase]?.keywords ?? [],
+        }));
+      },
+    },
+  ],
+  finish: ({ slots, docs }) => {
+    const doc = findDoc(docs, '출산·육아', (d) => Boolean(d.childcareData));
+    const cd = doc?.childcareData;
+    if (!doc || !cd) return { text: GUARD };
+    const chosen = cd.phases.find((p) => p.phase === slots.phase) ?? cd.phases[0];
+    const ordered = [chosen, ...cd.phases.filter((p) => p !== chosen)];
+    const lines = chosen.items.map((i) => `- **${i.title}**: ${i.benefit}\n  신청: ${i.targetAndHow}`).join('\n');
+    return {
+      text: `**${PHASE_META[chosen.phase]?.label ?? chosen.phase}**에 챙기실 제도입니다.\n(${chosen.subtitle})\n\n${lines}\n\n다른 시기 항목은 아래 카드의 탭에서 확인하세요.`,
+      richCard: { cardType: 'childcare', childcare: { ...cd, phases: ordered } },
+      sourceTitles: [doc.title],
+    };
+  },
+  retry: true,
+};
+
+// ============================================================================
+// 5. 독감 예방접종 & 6. 휴양시설
+// ============================================================================
+function generalFinish(
+  category: '독감 예방접종' | '휴양시설',
+  docs: WelfareDocument[],
+  labelFilter?: RegExp
+): FinishResult {
+  const doc = findDoc(docs, category, (d) => Boolean(d.generalData));
+  const g = doc?.generalData;
+  if (!doc || !g) return { text: GUARD };
+  const picked = labelFilter ? g.keyPoints.filter((k) => labelFilter.test(k.label)) : [];
+  const points = picked.length > 0 ? picked : g.keyPoints;
+  const lines = points.map((k) => `- **${k.label}**: ${k.value}`).join('\n');
+  return {
+    text: `**${g.badge}**\n\n${lines}`,
+    richCard: { cardType: 'general', general: { title: doc.title, category: doc.category, data: g } },
+    sourceTitles: [doc.title],
+  };
+}
+
+const fluScenario: Scenario = {
+  id: 'flu',
+  emoji: '💉',
+  label: '독감 예방접종',
+  keywords: ['독감', '예방접종', '백신', '접종', '인플루엔자'],
+  questions: [],
+  finish: ({ docs }) => generalFinish('독감 예방접종', docs),
+};
+
+const resortScenario: Scenario = {
+  id: 'resort',
+  emoji: '🏖️',
+  label: '휴양시설(콘도)',
+  keywords: ['휴양', '콘도', '리조트', '숙박', '소노', '한화리조트', '리솜', '켄싱턴'],
+  intro: '휴양시설 안내해 드릴게요.\n',
+  questions: [
+    {
+      id: 'topic',
+      text: '어떤 내용이 궁금하세요?',
+      options: () => [
+        { value: 'apply', label: '법인 콘도 신청 방법', keywords: ['신청', '예약', '방법'] },
+        { value: 'peak', label: '성수기 배정', keywords: ['성수기', '여름', '겨울', '추첨'] },
+        { value: 'support', label: '숙박비 지원', keywords: ['숙박비', '지원금', '지원'] },
+      ],
+    },
+  ],
+  finish: ({ slots, docs }) =>
+    generalFinish(
+      '휴양시설',
+      docs,
+      slots.topic === 'apply' ? /신청|제휴/ : slots.topic === 'peak' ? /성수기|배정/ : /숙박|지원/
+    ),
+  retry: true,
+};
+
+// ============================================================================
+// 엔진 API
+// ============================================================================
+const SCENARIOS: Record<ScenarioId, Scenario> = {
+  funeral: funeralScenario,
+  shuttle: shuttleScenario,
+  health: healthScenario,
+  childcare: childcareScenario,
+  flu: fluScenario,
+  resort: resortScenario,
+};
+
+const MENU_ORDER: ScenarioId[] = ['funeral', 'shuttle', 'health', 'childcare', 'flu', 'resort'];
+const DETECT_PRIORITY: ScenarioId[] = ['funeral', 'flu', 'shuttle', 'childcare', 'resort', 'health'];
+
+export const HOME_TEXT =
+  '안녕하세요, **파주 복지비서**입니다. 무엇을 도와 드릴까요?\n자주 찾는 서비스를 눌러 주시거나, 아래 입력창에 편하게 말씀해 주세요.';
+
+export function homeTurn(): TurnResult {
+  return {
+    session: null,
+    text: HOME_TEXT,
+    quickReplies: MENU_ORDER.map((id) => ({
+      label: `${SCENARIOS[id].emoji} ${SCENARIOS[id].label}`,
+      value: id,
+      kind: 'start' as const,
+    })),
+  };
+}
+
+export function isGreetingOrHome(text: string): boolean {
+  return /^(안녕|하이|hi|hello|도움|도와|처음|메뉴|홈|시작)/i.test(text.trim());
+}
+
+export function detectScenario(text: string): ScenarioId | null {
+  const t = text.toLowerCase();
+  let best: { id: ScenarioId; score: number } | null = null;
+  for (const id of DETECT_PRIORITY) {
+    const score = SCENARIOS[id].keywords.reduce((s, k) => (t.includes(k) ? s + k.length : s), 0);
+    if (score > 0 && (!best || score > best.score)) best = { id, score };
+  }
+  return best ? best.id : null;
+}
+
+function progress(
+  id: ScenarioId,
+  slots: Record<string, string>,
+  docs: WelfareDocument[],
+  prefix = ''
+): TurnResult {
+  const sc = SCENARIOS[id];
+  for (const q of sc.questions) {
+    if (slots[q.id] !== undefined) continue;
+    const opts = q.options({ slots, docs });
+    if (opts.length === 0) {
+      slots[q.id] = '';
+      continue;
+    }
+    const auto = pickByText(opts, slots._text || '');
+    if (auto) {
+      slots[q.id] = auto.value;
+      continue;
+    }
+    if (opts.length === 1) {
+      slots[q.id] = opts[0].value;
+      continue;
+    }
+    return {
+      session: { id, slots, pending: q.id },
+      text: prefix + q.text,
+      quickReplies: [
+        ...opts.map((o) => ({ label: o.label, value: o.value, kind: 'answer' as const })),
+        HOME_REPLY,
+      ],
+    };
+  }
+  const res = sc.finish({ slots, docs });
+  const again: QuickReply[] = sc.retry
+    ? [{ label: '🔁 다른 조건으로 다시', value: id, kind: 'start' }]
+    : [];
+  return { session: null, ...res, quickReplies: [...again, HOME_REPLY] };
+}
+
+export function startScenario(id: ScenarioId, docs: WelfareDocument[], text = ''): TurnResult {
+  const sc = SCENARIOS[id];
+  const slots: Record<string, string> = {
+    _text: text,
+    ...(sc.prefill ? sc.prefill(text, docs) : {}),
+  };
+  return progress(id, slots, docs, sc.intro ?? '');
+}
+
+export function answerQuestion(
+  session: ScenarioSession,
+  input: { value?: string; text?: string },
+  docs: WelfareDocument[]
+): TurnResult | null {
+  const sc = SCENARIOS[session.id];
+  const q = sc.questions.find((x) => x.id === session.pending);
+  if (!q) return null;
+  const slots = { ...session.slots };
+
+  // 셔틀 시나리오에서 자유 텍스트로 출발 동네/역/목적지를 말한 경우 최인접 정류장으로 즉시 연결!
+  if (session.id === 'shuttle' && input.text && !input.value) {
+    const { routes } = shuttleRoutes(docs);
+    const preferredDir: '출근' | '퇴근' | undefined =
+      slots.direction === 'pm' ? '퇴근' : slots.direction === 'am' ? '출근' : undefined;
+    const resolved = resolveNearestShuttleStop(input.text, routes, preferredDir);
+    if (resolved) {
+      slots.direction = resolved.direction;
+      slots.route = resolved.route.routeId;
+      slots.stop = resolved.station;
+      if (!resolved.isExact) {
+        slots.nearestPlace = resolved.placeLabel || input.text;
+        slots.nearestNote = resolved.note || '';
+      }
+      return progress('shuttle', slots, docs);
+    }
+  }
+
+  const opts = q.options({ slots, docs });
+  const chosen =
+    input.value !== undefined
+      ? opts.find((o) => o.value === input.value) ?? null
+      : pickByText(opts, input.text ?? '');
+  if (!chosen) return null;
+  slots[q.id] = chosen.value;
+  return progress(session.id, slots, docs);
+}
+
+export function repromptQuestion(session: ScenarioSession, docs: WelfareDocument[]): TurnResult {
+  const slots = { ...session.slots };
+  return progress(
+    session.id,
+    slots,
+    docs,
+    '죄송해요, 입력하신 위치를 찾지 못했어요. 아래에서 가장 가까운 항목을 골라 주시거나 동네 이름을 다시 말씀해 주세요.\n\n'
+  );
+}

@@ -1,0 +1,8 @@
+name = "paju-welfare-ai-proxy"
+main = "worker.js"
+compatibility_date = "2026-05-20"
+
+[vars]
+GEMINI_MODEL = "gemini-helium"
+# 특정 도메인만 허용하려면 배포된 프론트엔드 URL을 입력하세요 (예: "https://paju-welfare.netlify.app")
+ALLOWED_ORIGIN = "*"
