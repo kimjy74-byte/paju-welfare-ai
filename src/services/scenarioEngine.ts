@@ -715,54 +715,93 @@ const EXAM_LABEL: Record<string, string> = {
   cost: '본인부담 0원(가성비)',
 };
 
-// 자유 입력 질환·검사명 -> 실제 협약병원 제안서(basicItems/optionalItems/highlights) 매칭 키워드
+// 자유 입력 질환·신체부위·검사명 -> 실제 협약병원 제안서 매칭 키워드
 const FREE_EXAM_SYNONYMS: { triggers: string[]; label: string; proposalTerms: string[] }[] = [
+  // 협약병원 제안서에 실제로 존재하는 항목들
   { triggers: ['유방암', '유방'], label: '유방암(유방 초음파)', proposalTerms: ['유방'] },
-  { triggers: ['폐질환', '폐암', '폐ct', '폐검사', '폐기능', '흡연'], label: '폐질환(저선량 폐CT·폐기능)', proposalTerms: ['폐ct', '폐기능', '폐 ct'] },
+  { triggers: ['폐질환', '폐암', '폐ct', '폐검사', '폐기능', '흡연', '기침'], label: '폐질환(저선량 폐CT·폐기능)', proposalTerms: ['폐ct', '폐기능', '폐 ct'] },
   { triggers: ['갑상선암', '갑상선'], label: '갑상선(초음파·혈액)', proposalTerms: ['갑상선'] },
   { triggers: ['전립선암', '전립선'], label: '전립선 검사', proposalTerms: ['전립선'] },
   { triggers: ['척추', '허리', '디스크', '요추', '경추'], label: '척추(요추·경추 CT)', proposalTerms: ['척추', '요추', '경추'] },
   { triggers: ['골다공증', '골밀도', '뼈'], label: '골밀도 검사', proposalTerms: ['골밀도'] },
-  { triggers: ['안과', '안저', '안압', '녹내장', '눈검사'], label: '안과·안저 검사', proposalTerms: ['안과', '안저', '안압'] },
+  { triggers: ['안과', '안저', '안압', '녹내장', '백내장', '눈검사'], label: '안과·안저 검사', proposalTerms: ['안과', '안저', '안압'] },
   { triggers: ['경동맥', '동맥경화', '혈관'], label: '경동맥·혈관 검사', proposalTerms: ['경동맥', '동맥경화'] },
-  { triggers: ['하복부', '골반', '부인과'], label: '하복부·골반 초음파', proposalTerms: ['하복부', '골반'] },
+  { triggers: ['하복부', '골반'], label: '하복부·골반 초음파', proposalTerms: ['하복부', '골반'] },
   { triggers: ['용종', '위암', '대장암', '소화기'], label: '소화기·용종 정밀', proposalTerms: ['용종', '대장', '위 수면', '소화기'] },
-  { triggers: ['간기능', '간암', '복부'], label: '간·복부 검사', proposalTerms: ['간기능', '상복부', '복부'] },
+  { triggers: ['간기능', '간암', '지방간', '복부'], label: '간·복부 검사', proposalTerms: ['간기능', '상복부', '복부'] },
+  { triggers: ['당뇨', '혈당'], label: '당뇨(혈당) 검사', proposalTerms: ['당뇨', '혈당'] },
+  { triggers: ['신장', '콩팥'], label: '신장기능 검사', proposalTerms: ['신장'] },
+  { triggers: ['청력', '난청', '이비인후'], label: '청력 검사', proposalTerms: ['청력'] },
+  { triggers: ['스트레스', '자율신경'], label: '스트레스·자율신경 검사', proposalTerms: ['스트레스', '자율신경'] },
+
+  // 자주 묻지만 제안서 내 유무를 엄격하게 대조해야 하는 질환·부위·특수검사
+  { triggers: ['관절염', '류마티스', '관절'], label: '관절염', proposalTerms: ['관절염', '관절', '류마티스'] },
+  { triggers: ['무릎', '슬관절'], label: '무릎', proposalTerms: ['무릎', '슬관절', '관절'] },
+  { triggers: ['어깨', '오십견', '회전근개'], label: '어깨', proposalTerms: ['어깨', '관절'] },
+  { triggers: ['손목', '발목', '팔꿈치', '고관절'], label: '관절(손목·발목)', proposalTerms: ['손목', '발목', '관절'] },
+  { triggers: ['치매', '알츠하이머', '기억력', '인지기능'], label: '치매', proposalTerms: ['치매', '알츠하이머', '인지'] },
+  { triggers: ['pet-ct', 'petct', '양전자'], label: 'PET-CT', proposalTerms: ['pet-ct', 'pet'] },
+  { triggers: ['유전자', '암유전자'], label: '유전자 검사', proposalTerms: ['유전자'] },
+  { triggers: ['자궁경부암', '자궁암', '자궁', '난소', '부인과'], label: '자궁·부인과', proposalTerms: ['자궁', '난소', '부인과'] },
+  { triggers: ['췌장암', '췌장'], label: '췌장', proposalTerms: ['췌장'] },
+  { triggers: ['피부암', '피부과', '아토피', '알레르기'], label: '피부·알레르기', proposalTerms: ['피부', '알레르기', '아토피'] },
+  { triggers: ['치과', '구강', '잇몸', '치아'], label: '치과·구강', proposalTerms: ['치과', '구강'] },
+  { triggers: ['수면다원', '코골이', '수면무호흡'], label: '수면다원검사', proposalTerms: ['수면다원', '무호흡'] },
+  { triggers: ['통풍', '요산'], label: '통풍', proposalTerms: ['통풍', '요산'] },
 ];
 
 const CUSTOM_EXAM_STOPWORDS = new Set([
-  '건강검진', '건강', '검진', '병원', '협약병원', '추천', '추천해줘', '추천해', '알려줘', '어디', '어디가',
-  '좋은', '곳', '해줘', '해주는', '검사', '검사해주는', '찍어주는', '가능한', '있어', '있나요',
-  '파주', '일산', '서울', '토요일', '주말', '평일', '쪽', '근처', '좀', '위주', '관련', '종합검진',
+  '건강검진', '건강', '검진', '병원', '협약병원', '협약', '추천', '추천해줘', '추천해', '알려줘', '알려',
+  '어디', '어디가', '어디야', '어때', '좋은', '좋아', '괜찮은', '곳', '데', '해줘', '해주는', '하는', '되는',
+  '검사', '검사해주는', '찍어주는', '찍어주', '봐주는', '봐주', '보는', '잘하는', '잘하', '잘보는', '잘보',
+  '유명한', '전문', '전문적인', '가능한', '있어', '있나요', '없어', '파주', '일산', '서울', '토요일', '주말',
+  '평일', '쪽', '근처', '좀', '위주', '관련', '종합검진', '중에', '중에서', '중', '나', '나는', '내가', '저',
+  '저는', '요즘', '자꾸', '계속', '너무', '많이', '정말', '진짜', '제일', '가장', '혹시', '아파', '아파요',
+  '아픈', '아픔', '시려', '저려', '쑤셔', '결려', '불편해', '불편한', '이상해', '받고', '싶어', '싶어요',
+  '보고', '같이', '하고', '말고', '이랑', '랑', '에서', '으로', '까지',
 ]);
 
 function extractCustomExamFromText(rawText: string): { label: string; terms: string[] } | null {
   const t = rawText.toLowerCase().trim();
   if (!t) return null;
 
-  // 1) 동의어 사전 우선 매칭 (유방암, 폐질환, 갑상선, 척추 등)
+  // 1) 동의어·신체부위 사전 우선 매칭 (관절염, 무릎, 유방암, 폐질환, 치매 등)
   for (const entry of FREE_EXAM_SYNONYMS) {
     if (entry.triggers.some((tr) => t.includes(tr))) {
       return { label: entry.label, terms: entry.proposalTerms };
     }
   }
 
-  // 2) 사전에 없는 임의의 질환/검사명 추출 (예: "PET-CT", "치매", "알레르기", "유전자")
-  const tokens = t
-    .replace(/[?!.,()]/g, ' ')
+  // 2) 사전에 없는 임의의 질환/신체부위명에서 한국어 서술어·증상 어미·조사 깔끔하게 제거
+  const cleaned = t
+    .replace(/[?!.,()~]/g, ' ')
+    // 명사에 바로 붙은 증상 서술어 제거 ("무릎아파" -> "무릎", "손목시려요" -> "손목")
+    .replace(/(아파요|아파|아픈데|아픈|아픔|시려요|시려|시린|저려요|저려|저린|쑤셔요|쑤셔|쑤신|결려요|결려|결린|불편해요|불편해|불편한|안좋아요|안좋아|잘하는|잘보는|봐주는|해주는|찍어주는|검사해주는)/g, ' ')
+    .trim();
+
+  const tokens = cleaned
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !CUSTOM_EXAM_STOPWORDS.has(w))
-    .map((w) => w.replace(/(검사해주는|해주는|검사|검진|질환|에서|으로|을|를|이|가|은|는|도)$/g, '').trim())
-    .filter((w) => w.length >= 2 && !CUSTOM_EXAM_STOPWORDS.has(w));
+    .map((w) =>
+      w
+        .replace(/(검사|검진|질환|병원|에서|으로|까지|인데|중에|하는|되는|보는|주는|을|를|이|가|은|는|도|에|의)$/g, '')
+        .trim()
+    )
+    .filter(
+      (w) =>
+        w.length >= 2 &&
+        !CUSTOM_EXAM_STOPWORDS.has(w) &&
+        !/^(잘|못|안|다|더|좀)/.test(w)
+    );
 
   if (tokens.length === 0) return null;
-  // 프리셋 EXAM_KW에 이미 걸리는 단어만 있으면 customExam으로 중복 취급하지 않음
   const presetWords = Object.values(EXAM_KW).flat();
   const nonPreset = tokens.filter((w) => !presetWords.some((p) => w.includes(p) || p.includes(w)));
   if (nonPreset.length === 0) return null;
 
-  const label = nonPreset.join(' ');
-  return { label, terms: nonPreset };
+  // 가장 핵심 명사(최대 2개)만 깔끔하게 사용
+  const picked = nonPreset.slice(0, 2);
+  return { label: picked.join(' '), terms: picked };
 }
 
 function matchesHospitalRegion(h: HealthHospitalItem, regionKey: string): boolean {
@@ -863,7 +902,8 @@ const healthScenario: Scenario = {
   keywords: [
     '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet',
     '유방암', '폐질환', '폐암', '갑상선', '전립선', '척추', '골밀도', '심장',
-    '안과', '경동맥', '치매', '검사해주는', '병원 추천',
+    '안과', '경동맥', '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장',
+    '검사해주는', '병원 추천', '아파',
   ],
   intro: '조건에 딱 맞는 협약 검진병원을 찾아드릴게요.\n',
   prefill: (text): Record<string, string> => {
