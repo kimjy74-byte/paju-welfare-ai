@@ -57,9 +57,7 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
   initialQuery = '',
 }) => {
   const [mode, setMode] = useState<'my_location' | 'destination'>(defaultMode);
-  const [directionFilter, setDirectionFilter] = useState<'all' | '출근' | '퇴근'>(
-    defaultMode === 'my_location' ? '출근' : 'all'
-  );
+  const directionFilter: '출근' | '퇴근' = mode === 'my_location' ? '출근' : '퇴근';
   const [selectedPoint, setSelectedPoint] = useState<SelectedPoint | null>(null);
   const [activeMatchIdx, setActiveMatchIdx] = useState<number>(0);
   const [expandedRouteId, setExpandedRouteId] = useState<string | null>(null);
@@ -185,7 +183,7 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
     >();
 
     for (const r of routes) {
-      if (directionFilter !== 'all' && r.direction !== directionFilter) continue;
+      if (r.direction !== directionFilter) continue;
       for (const s of r.stops) {
         const coords = getShuttleStopCoords(s.station);
         if (!coords) continue;
@@ -334,7 +332,6 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsLoading(false);
-        setMode('my_location');
         setActiveMatchIdx(0);
         setSelectedPoint({
           lat: pos.coords.latitude,
@@ -383,11 +380,6 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
   const handleSwitchMode = (nextMode: 'my_location' | 'destination') => {
     setMode(nextMode);
     setActiveMatchIdx(0);
-    if (nextMode === 'my_location' && directionFilter === 'all') {
-      setDirectionFilter('출근');
-    } else if (nextMode === 'destination' && directionFilter === '출근') {
-      setDirectionFilter('all');
-    }
   };
 
   return (
@@ -400,123 +392,118 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
             <h4 className="text-[15.5px] font-bold">통근버스 지도 · 구글맵 연동 찾기</h4>
           </div>
           <span className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold">
-            21개 노선 전체
+            {mode === 'my_location' ? '출근 13개 노선' : '퇴근 8개 노선'}
           </span>
         </div>
 
-        {/* 2가지 모드 전환 탭 */}
+        {/* 출근 / 퇴근 전환 탭 */}
         <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-xl bg-white/15 p-1">
           <button
             type="button"
             onClick={() => handleSwitchMode('my_location')}
-            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-bold transition ${
+            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[14px] font-extrabold transition ${
               mode === 'my_location'
                 ? 'bg-white text-[#0F4C81] shadow-xs'
                 : 'text-white/90 hover:bg-white/10'
             }`}
           >
-            <Crosshair className="h-3.5 w-3.5 shrink-0" />
-            <span>내 위치 → 탑승장</span>
+            <Crosshair className="h-4 w-4 shrink-0" />
+            <span>출근</span>
           </button>
           <button
             type="button"
             onClick={() => handleSwitchMode('destination')}
-            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-bold transition ${
+            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[14px] font-extrabold transition ${
               mode === 'destination'
                 ? 'bg-white text-[#0F4C81] shadow-xs'
                 : 'text-white/90 hover:bg-white/10'
             }`}
           >
-            <Target className="h-3.5 w-3.5 shrink-0" />
-            <span>가고 싶은 곳 → 노선</span>
+            <Target className="h-4 w-4 shrink-0" />
+            <span>퇴근</span>
           </button>
         </div>
       </div>
 
-      {/* 조작 영역: GPS 버튼 / 목적지 검색 / 출퇴근 필터 */}
-      <div className="space-y-2.5 border-b border-slate-100 bg-slate-50/70 p-3">
-        {mode === 'my_location' ? (
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              disabled={gpsLoading}
-              onClick={handleLocateMe}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F4C81] px-4 py-2 text-[14px] font-bold text-white shadow-xs transition hover:bg-[#0c3e6a] active:scale-[0.99] disabled:opacity-65"
-            >
-              {gpsLoading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>현재 위치(GPS)를 확인하고 있습니다...</span>
-                </>
-              ) : (
-                <>
-                  <Navigation className="h-4 w-4 text-teal-300" />
-                  <span>내 현재 위치로 가장 가까운 탑승장 찾기</span>
-                </>
-              )}
-            </button>
-            <p className="text-center text-[11.5px] text-slate-500">
-              또는 아래 지도에서 출발 위치를 직접 콕 클릭하셔도 됩니다.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            <form onSubmit={handlePlaceSearch} className="flex gap-1.5">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="가고 싶은 아파트·동네·역 검색 (예: 신동아아파트, 야당역)"
-                  className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white py-2 pr-8 pl-9 text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
-                />
-                {searchInput && (
-                  <button
-                    type="button"
-                    aria-label="검색어 지우기"
-                    onClick={() => {
-                      setSearchInput('');
-                      setSearchResults([]);
-                      setSearchError('');
-                    }}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+      {/* 조작 영역: GPS 버튼 + 장소 검색 */}
+      <div className="space-y-2 border-b border-slate-100 bg-slate-50/70 p-3">
+        <button
+          type="button"
+          disabled={gpsLoading}
+          onClick={handleLocateMe}
+          className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F4C81] px-4 py-2 text-[13.5px] font-bold text-white shadow-xs transition hover:bg-[#0c3e6a] active:scale-[0.99] disabled:opacity-65"
+        >
+          {gpsLoading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>현재 위치(GPS)를 확인하고 있습니다...</span>
+            </>
+          ) : (
+            <>
+              <Navigation className="h-4 w-4 text-teal-300" />
+              <span>
+                {mode === 'my_location'
+                  ? '내 현재 위치로 가장 가까운 출근 탑승장 찾기'
+                  : '내 현재 위치로 가장 가까운 퇴근 하차 노선 찾기'}
+              </span>
+            </>
+          )}
+        </button>
+
+        <form onSubmit={handlePlaceSearch} className="flex gap-1.5">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder={
+                mode === 'my_location'
+                  ? '출발 아파트·동네·역 검색 (예: 신동아아파트, 야당역)'
+                  : '가고 싶은 아파트·동네·역 검색 (예: 신동아아파트, 야당역)'
+              }
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-white py-2 pr-8 pl-9 text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C81] focus:outline-none"
+            />
+            {searchInput && (
               <button
-                type="submit"
-                disabled={!searchInput.trim() || searchLoading}
-                className="flex min-h-[42px] shrink-0 items-center justify-center rounded-xl bg-[#0F4C81] px-3.5 text-[13.5px] font-bold text-white hover:bg-[#0c3e6a] disabled:bg-slate-300"
+                type="button"
+                aria-label="검색어 지우기"
+                onClick={() => {
+                  setSearchInput('');
+                  setSearchResults([]);
+                  setSearchError('');
+                }}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:text-slate-600"
               >
-                {searchLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '찾기'}
+                <X className="h-3.5 w-3.5" />
               </button>
-            </form>
-
-            {searchResults.length > 1 && (
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {searchResults.map((r, i) => (
-                  <button
-                    key={`${r.lat}-${r.lng}-${i}`}
-                    type="button"
-                    onClick={() => {
-                      setActiveMatchIdx(0);
-                      setSelectedPoint({ lat: r.lat, lng: r.lng, label: r.shortName });
-                      setSearchResults([]);
-                    }}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#0F4C81] hover:text-[#0F4C81]"
-                  >
-                    📍 {r.shortName}
-                  </button>
-                ))}
-              </div>
             )}
+          </div>
+          <button
+            type="submit"
+            disabled={!searchInput.trim() || searchLoading}
+            className="flex min-h-[40px] shrink-0 items-center justify-center rounded-xl bg-teal-600 px-3.5 text-[13.5px] font-bold text-white hover:bg-teal-700 disabled:bg-slate-300"
+          >
+            {searchLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : '찾기'}
+          </button>
+        </form>
 
-            <p className="text-center text-[11.5px] text-slate-600">
-              🎯 <strong>지도에서 가고 싶은 곳을 직접 콕 클릭(터치)</strong>하시면 가장 가깝게 가는 노선을 찾아드려요!
-            </p>
+        {searchResults.length > 1 && (
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
+            {searchResults.map((r, i) => (
+              <button
+                key={`${r.lat}-${r.lng}-${i}`}
+                type="button"
+                onClick={() => {
+                  setActiveMatchIdx(0);
+                  setSelectedPoint({ lat: r.lat, lng: r.lng, label: r.shortName });
+                  setSearchResults([]);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#0F4C81] hover:text-[#0F4C81]"
+              >
+                📍 {r.shortName}
+              </button>
+            ))}
           </div>
         )}
 
@@ -526,45 +513,11 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
           </div>
         )}
 
-        {/* 출근 / 퇴근 / 전체 필터 */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { value: 'all', label: '출·퇴근 전체' },
-                { value: '출근', label: '출근 노선' },
-                { value: '퇴근', label: '퇴근 노선' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  setDirectionFilter(opt.value);
-                  setActiveMatchIdx(0);
-                }}
-                className={`min-h-[32px] rounded-full px-3 py-1 text-xs font-bold transition ${
-                  directionFilter === opt.value
-                    ? 'bg-teal-600 text-white'
-                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="hidden items-center gap-2 text-[11px] text-slate-500 sm:flex">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#0F4C81]" />
-              출근 정류장
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-teal-600" />
-              퇴근 정류장
-            </span>
-          </div>
-        </div>
+        <p className="text-center text-[11.5px] text-slate-500">
+          {mode === 'my_location'
+            ? '👆 지도에서 출발 위치를 직접 콕 클릭해도 가장 가까운 출근 탑승장을 찾아드려요.'
+            : '👆 지도에서 가고 싶은 곳을 직접 콕 클릭하면 가장 가깝게 가는 퇴근 노선을 찾아드려요.'}
+        </p>
       </div>
 
       {/* 인터랙티브 지도 영역 */}
