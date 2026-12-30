@@ -1,5 +1,6 @@
 import {
   ChatRichCard,
+  HealthFilterSelection,
   HealthHospitalItem,
   QuickReply,
   ShuttleRoute,
@@ -972,6 +973,213 @@ function evaluateHospitalExam(
   return { score: 0, matched: true };
 }
 
+export const HEALTH_REGION_OPTIONS: Opt[] = [
+  { value: 'paju', label: '파주', keywords: ['파주', '금촌', '가까운'] },
+  { value: 'ilsan', label: '일산', keywords: ['일산', '대화', '백석', '식사동', '화정'] },
+  { value: 'seoul', label: '서울', keywords: ['서울', '시청역'] },
+  { value: 'any', label: '지역 상관없어요', keywords: ['지역 상관없', '어디든', '아무데나', '전체 지역'] },
+];
+
+export const HEALTH_EXAM_OPTIONS: Opt[] = [
+  { value: 'endo,ultra', label: '위·대장 수면내시경 + 초음파', keywords: ['내시경이랑 초음파', '수면내시경 + 초음파'] },
+  { value: 'endo', label: '위·대장 수면내시경', keywords: ['내시경', '대장', '수면'] },
+  { value: 'mri', label: '뇌 MRI·MRA 정밀', keywords: ['mri', 'mra', '뇌'] },
+  { value: 'heart', label: '심장 정밀검사', keywords: ['심장', '심혈관', '관상동맥'] },
+  { value: 'cost', label: '본인부담 0원 (가성비)', keywords: ['0원', '무료', '가성비', '비용'] },
+  { value: 'none', label: '기본 종합검진', keywords: ['기본', '종합검진'] },
+];
+
+export const HEALTH_WEEKEND_OPTIONS: Opt[] = [
+  { value: 'sat', label: '네, 토요일에 받아야 해요', keywords: ['토요일', '주말'] },
+  { value: 'weekday', label: '평일도 괜찮아요', keywords: ['평일'] },
+];
+
+function collectHealthHospitals(docs: WelfareDocument[]): {
+  hospitals: HealthHospitalItem[];
+  titles: string[];
+} {
+  const hospitals: HealthHospitalItem[] = [];
+  const titles: string[] = [];
+  for (const d of docs) {
+    if (d.category === '건강검진(병원별)' && d.hospitalData?.length) {
+      hospitals.push(...d.hospitalData);
+      titles.push(d.title);
+    }
+  }
+  return { hospitals, titles };
+}
+
+function isHealthCompareIntent(rawText: string): boolean {
+  const t = rawText.toLowerCase().trim();
+  if (!t) return false;
+  const hasHospitalContext =
+    t.includes('병원') || t.includes('검진') || t.includes('협약') || t.includes('센터');
+  const hasCompareCue =
+    t.includes('비교') ||
+    t.includes('장점') ||
+    t.includes('장단점') ||
+    t.includes('차이') ||
+    t.includes('한눈에') ||
+    t.includes('다 보여') ||
+    t.includes('전체 병원') ||
+    t.includes('목록') ||
+    (t.includes('많아서') && (t.includes('어느') || t.includes('알기')));
+  return hasHospitalContext && hasCompareCue;
+}
+
+function parseHealthSlotsFromText(rawText: string): Record<string, string> {
+  const t = (rawText || '').toLowerCase().trim();
+  const res: Record<string, string> = {};
+  if (!t) return res;
+
+  if (isHealthCompareIntent(rawText)) {
+    res.compareAll = '1';
+  }
+
+  const regionOpt = pickByText(HEALTH_REGION_OPTIONS, rawText);
+  if (regionOpt) res.region = regionOpt.value;
+
+  const weekendOpt = pickByText(HEALTH_WEEKEND_OPTIONS, rawText);
+  if (weekendOpt) res.weekend = weekendOpt.value;
+
+  const hit = Object.keys(EXAM_KW).filter((k) => EXAM_KW[k].some((kw) => t.includes(kw)));
+  const custom = extractCustomExamFromText(rawText);
+  if (hit.length > 0) {
+    if (hit.includes('endo') && hit.includes('ultra')) {
+      res.exam = 'endo,ultra';
+    } else {
+      res.exam = hit.join(',');
+    }
+  }
+  if (custom) {
+    res.customExamLabel = custom.label;
+    res.customExamTerms = custom.terms.join('|');
+    res.customExamInput = custom.label.split(' (')[0];
+    if (!res.exam) res.exam = 'custom';
+  }
+
+  return res;
+}
+
+const HEALTH_COMPARE_REPLY: QuickReply = {
+  label: '📊 전체 병원 한눈에 비교',
+  value: 'all',
+  kind: 'health_compare_all',
+};
+
+function buildHealthFilterTurn(
+  slots: Record<string, string>,
+  docs: WelfareDocument[],
+  prefix = ''
+): TurnResult {
+  const { hospitals } = collectHealthHospitals(docs);
+  if (hospitals.length === 0) {
+    return { session: null, text: GUARD, quickReplies: [HOME_REPLY] };
+  }
+  const hasPrefill = Boolean(slots.region || slots.exam || slots.customExamLabel || slots.weekend);
+  const guideText = hasPrefill
+    ? '말씀하신 조건을 미리 담아두었어요. 아래에서 나머지 항목까지 **한 번에 클릭**해서 바로 추천받아 보세요!'
+    : '아래에서 **지역 · 희망 검사 · 토요일 여부** 3가지를 한 번에 선택하시면 딱 맞는 협약병원을 바로 찾아드려요.\n병원별 장점을 먼저 훑어보고 싶으시면 **전체 병원 한눈에 비교**를 눌러 보세요!';
+
+  return {
+    session: { id: 'health', slots, pending: 'health_all' },
+    text: `${prefix}${guideText}`,
+    richCard: {
+      cardType: 'health_filter',
+      healthFilter: {
+        initialRegion: slots.region,
+        initialExam: slots.exam && slots.exam !== 'custom' ? slots.exam : undefined,
+        initialCustomExamText: slots.customExamInput || slots.customExamLabel || undefined,
+        initialWeekend: slots.weekend,
+        totalHospitalCount: hospitals.length,
+      },
+    },
+    quickReplies: [HEALTH_COMPARE_REPLY, HOME_REPLY],
+  };
+}
+
+export function buildAllHospitalsCompareTurn(docs: WelfareDocument[]): TurnResult {
+  const { hospitals, titles } = collectHealthHospitals(docs);
+  if (hospitals.length === 0) {
+    return { session: null, text: GUARD, quickReplies: [HOME_REPLY] };
+  }
+  return {
+    session: null,
+    text:
+      `등록된 파주시청 협약 검진병원 **전체 ${hospitals.length}곳**의 핵심 장점을 한눈에 비교하실 수 있도록 정리했습니다.\n\n` +
+      `- 상단 **장점·지역 필터**로 원하는 조건의 병원만 빠르게 추려보세요.\n` +
+      `- 궁금한 병원 **2~3곳을 체크**하시면 아래에 **나란히 비교표**가 바로 열립니다.`,
+    richCard: {
+      cardType: 'health_checkup',
+      hospitals,
+      healthComparisonMeta: {
+        title: `전체 협약병원 장점 한눈에 비교 (${hospitals.length}곳)`,
+        isCompareAll: true,
+        defaultView: 'table',
+      },
+    },
+    sourceTitles: titles,
+    quickReplies: [
+      { label: '🎯 내 조건으로 맞춤 추천', value: 'health', kind: 'start' },
+      HOME_REPLY,
+    ],
+  };
+}
+
+export function submitHealthFilter(
+  selection: HealthFilterSelection,
+  docs: WelfareDocument[]
+): { userSummary: string; turn: TurnResult } {
+  const region = selection.region || 'any';
+  const weekend = selection.weekend || 'weekday';
+  const customRaw = (selection.customExamText || '').trim();
+
+  const slots: Record<string, string> = {
+    region,
+    weekend,
+  };
+
+  let examSummaryLabel = '기본 종합검진';
+  if (customRaw) {
+    const presetMatched = pickByText(HEALTH_EXAM_OPTIONS, customRaw);
+    if (presetMatched) {
+      slots.exam = presetMatched.value;
+      examSummaryLabel = presetMatched.label;
+    } else {
+      const custom = extractCustomExamFromText(customRaw);
+      slots.exam = 'custom';
+      slots.customExamLabel = custom?.label || customRaw;
+      slots.customExamTerms = (custom?.terms || [customRaw]).join('|');
+      examSummaryLabel = customRaw;
+    }
+  } else {
+    slots.exam = selection.exam || 'none';
+    const foundExam = HEALTH_EXAM_OPTIONS.find((o) => o.value === slots.exam);
+    examSummaryLabel = foundExam?.label ?? '기본 종합검진';
+  }
+
+  const regionLabel =
+    HEALTH_REGION_OPTIONS.find((o) => o.value === region)?.label ?? '지역 상관없어요';
+  const weekendLabel =
+    HEALTH_WEEKEND_OPTIONS.find((o) => o.value === weekend)?.label ?? '평일도 괜찮아요';
+
+  const userSummary = `${regionLabel} · ${examSummaryLabel} · ${weekendLabel}`;
+  const res = healthScenario.finish({ slots, docs });
+
+  return {
+    userSummary,
+    turn: {
+      session: null,
+      ...res,
+      quickReplies: [
+        { label: '🔁 다른 조건으로 다시', value: 'health', kind: 'start' },
+        HEALTH_COMPARE_REPLY,
+        HOME_REPLY,
+      ],
+    },
+  };
+}
+
 const healthScenario: Scenario = {
   id: 'health',
   emoji: '🏥',
@@ -982,52 +1190,25 @@ const healthScenario: Scenario = {
     '심장', '협심증', '심근경색', '부정맥', '고혈압', '고지혈증', '뇌졸중', '뇌경색',
     '위염', '식도염', '지방간', '간염', '담석', '안과', '녹내장', '백내장', '경동맥',
     '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장', '자궁', '신장',
-    '검사해주는', '병원 추천', '아파',
+    '검사해주는', '병원 추천', '병원 비교', '장점 비교', '어느 병원', '아파',
   ],
   intro: '조건에 딱 맞는 협약 검진병원을 찾아드릴게요.\n',
-  prefill: (text): Record<string, string> => {
-    const t = text.toLowerCase();
-    const res: Record<string, string> = {};
-    const hit = Object.keys(EXAM_KW).filter((k) => EXAM_KW[k].some((kw) => t.includes(kw)));
-    const custom = extractCustomExamFromText(text);
-    if (hit.length > 0) res.exam = hit.join(',');
-    if (custom) {
-      res.customExamLabel = custom.label;
-      res.customExamTerms = custom.terms.join('|');
-      if (!res.exam) res.exam = 'custom';
-    }
-    return res;
-  },
+  prefill: (text): Record<string, string> => parseHealthSlotsFromText(text),
   questions: [
     {
       id: 'region',
       text: '어느 지역 병원이 편하세요?',
-      options: () => [
-        { value: 'paju', label: '파주', keywords: ['파주', '금촌', '가까운'] },
-        { value: 'ilsan', label: '일산', keywords: ['일산', '대화', '백석', '식사동', '화정'] },
-        { value: 'seoul', label: '서울', keywords: ['서울', '시청역'] },
-        { value: 'any', label: '지역 상관없어요', keywords: ['상관없', '아무', '전체'] },
-      ],
+      options: () => HEALTH_REGION_OPTIONS,
     },
     {
       id: 'exam',
       text: '어떤 검사나 질환 위주로 찾으시나요? 아래에서 고르시거나 **유방암, 폐질환, 갑상선, 척추CT**처럼 원하시는 조건을 자유롭게 입력해 주세요!',
-      options: () => [
-        { value: 'endo,ultra', label: '위·대장 수면내시경 + 초음파', keywords: ['내시경이랑 초음파', '수면내시경 + 초음파'] },
-        { value: 'endo', label: '위·대장 수면내시경', keywords: ['내시경', '대장', '수면'] },
-        { value: 'mri', label: '뇌 MRI·MRA 정밀', keywords: ['mri', 'mra', '뇌'] },
-        { value: 'heart', label: '심장 정밀검사', keywords: ['심장', '심혈관', '관상동맥'] },
-        { value: 'cost', label: '본인부담 0원 (가성비)', keywords: ['0원', '무료', '가성비', '비용'] },
-        { value: 'none', label: '기본 종합검진', keywords: ['기본', '종합', '없어', '상관'] },
-      ],
+      options: () => HEALTH_EXAM_OPTIONS,
     },
     {
       id: 'weekend',
       text: '토요일 검진이 꼭 필요하신가요?',
-      options: () => [
-        { value: 'sat', label: '네, 토요일에 받아야 해요', keywords: ['토요일', '주말'] },
-        { value: 'weekday', label: '평일도 괜찮아요', keywords: ['평일', '상관'] },
-      ],
+      options: () => HEALTH_WEEKEND_OPTIONS,
     },
   ],
   finish: ({ slots, docs }) => {
@@ -1176,7 +1357,15 @@ const healthScenario: Scenario = {
 
     return {
       text: `**[${cond}]** 기준으로 ${countLabel}\n\n${lines.join('\n\n')}${fallbackNotice}\n\n예약하실 때 **"파주시청 직원 협약 검진"**이라고 말씀해 주세요.`,
-      richCard: { cardType: 'health_checkup', hospitals: finalPicks.map((x) => x.h) },
+      richCard: {
+        cardType: 'health_checkup',
+        hospitals: finalPicks.map((x) => x.h),
+        healthComparisonMeta: {
+          title: `맞춤 추천 협약병원 비교 (${finalPicks.length}곳)`,
+          isCompareAll: false,
+          defaultView: finalPicks.length >= 2 ? 'table' : 'cards',
+        },
+      },
       sourceTitles: titles,
     };
   },
@@ -1319,6 +1508,7 @@ export function isGreetingOrHome(text: string): boolean {
 }
 
 export function detectScenario(text: string): ScenarioId | null {
+  if (isHealthCompareIntent(text)) return 'health';
   const t = text.toLowerCase();
   let best: { id: ScenarioId; score: number } | null = null;
   for (const id of DETECT_PRIORITY) {
@@ -1373,6 +1563,27 @@ export function startScenario(id: ScenarioId, docs: WelfareDocument[], text = ''
     _text: text,
     ...(sc.prefill ? sc.prefill(text, docs) : {}),
   };
+
+  // 건강검진 시나리오: 비교 요청이면 전체 비교표 즉시 표시, 3조건이 모두 채워졌으면 바로 추천, 아니면 1단계 통합 선택 카드 제공
+  if (id === 'health') {
+    if (slots.compareAll === '1') {
+      return buildAllHospitalsCompareTurn(docs);
+    }
+    if (slots.region && slots.exam && slots.weekend) {
+      const res = sc.finish({ slots, docs });
+      return {
+        session: null,
+        ...res,
+        quickReplies: [
+          { label: '🔁 다른 조건으로 다시', value: 'health', kind: 'start' },
+          HEALTH_COMPARE_REPLY,
+          HOME_REPLY,
+        ],
+      };
+    }
+    return buildHealthFilterTurn(slots, docs, sc.intro ?? '');
+  }
+
   return progress(id, slots, docs, sc.intro ?? '');
 }
 
@@ -1382,9 +1593,46 @@ export function answerQuestion(
   docs: WelfareDocument[]
 ): TurnResult | null {
   const sc = SCENARIOS[session.id];
+  const slots = { ...session.slots };
+
+  // 건강검진 1단계 통합 선택 대기 중 채팅창에 직접 입력한 경우 처리
+  if (session.id === 'health' && session.pending === 'health_all') {
+    if (!input.text) return null;
+    const otherIntent = detectScenario(input.text);
+    if (otherIntent && otherIntent !== 'health') return null;
+
+    if (isHealthCompareIntent(input.text)) {
+      return buildAllHospitalsCompareTurn(docs);
+    }
+
+    const parsed = parseHealthSlotsFromText(input.text);
+    const hasParsedHealth = Boolean(
+      parsed.region || parsed.exam || parsed.customExamLabel || parsed.weekend
+    );
+    if (!hasParsedHealth) return null;
+
+    const merged: Record<string, string> = {
+      ...slots,
+      ...parsed,
+    };
+    if (!merged.region) merged.region = 'any';
+    if (!merged.weekend) merged.weekend = 'weekday';
+    if (!merged.exam) merged.exam = 'none';
+
+    const res = sc.finish({ slots: merged, docs });
+    return {
+      session: null,
+      ...res,
+      quickReplies: [
+        { label: '🔁 다른 조건으로 다시', value: 'health', kind: 'start' },
+        HEALTH_COMPARE_REPLY,
+        HOME_REPLY,
+      ],
+    };
+  }
+
   const q = sc.questions.find((x) => x.id === session.pending);
   if (!q) return null;
-  const slots = { ...session.slots };
 
   // 셔틀 시나리오에서 자유 텍스트로 출발 동네/역/목적지를 말한 경우 최인접 정류장으로 즉시 연결!
   if (session.id === 'shuttle' && input.text && !input.value) {
@@ -1432,6 +1680,13 @@ export function answerQuestion(
 
 export function repromptQuestion(session: ScenarioSession, docs: WelfareDocument[]): TurnResult {
   const slots = { ...session.slots };
+  if (session.id === 'health' && session.pending === 'health_all') {
+    return buildHealthFilterTurn(
+      slots,
+      docs,
+      '아래 카드에서 원하시는 조건을 한 번에 클릭하시거나, 질환·검사명을 직접 입력해 주세요.\n\n'
+    );
+  }
   return progress(
     session.id,
     slots,

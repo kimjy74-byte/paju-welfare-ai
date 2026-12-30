@@ -137,10 +137,26 @@ export interface WelfareDocument {
 /**
  * 게스트 채팅 화면에서 AI 응답과 함께 렌더링되는 상황별 리치 카드
  */
+export interface HealthFilterSelection {
+  region: string;
+  exam: string;
+  customExamText?: string;
+  weekend: string;
+}
+
+export interface HealthFilterCardData {
+  initialRegion?: string;
+  initialExam?: string;
+  initialCustomExamText?: string;
+  initialWeekend?: string;
+  totalHospitalCount: number;
+}
+
 export type RichCardType =
   | 'none'
   | 'funeral'
   | 'health_checkup'
+  | 'health_filter'
   | 'childcare'
   | 'shuttle'
   | 'general';
@@ -149,6 +165,12 @@ export interface ChatRichCard {
   cardType: RichCardType;
   funeral?: FuneralSupportData;
   hospitals?: HealthHospitalItem[];
+  healthComparisonMeta?: {
+    title?: string;
+    isCompareAll?: boolean;
+    defaultView?: 'table' | 'cards';
+  };
+  healthFilter?: HealthFilterCardData;
   childcare?: ChildcareSupportData;
   shuttle?: {
     routes: ShuttleRoute[];
@@ -166,7 +188,7 @@ export interface ChatRichCard {
 export interface QuickReply {
   label: string;
   value: string;
-  kind: 'answer' | 'start' | 'home';
+  kind: 'answer' | 'start' | 'home' | 'health_compare_all';
 }
 
 export interface ChatMessage {

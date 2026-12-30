@@ -1,17 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Lock, Send, Sparkles, RotateCcw, Database, FileText } from 'lucide-react';
-import { ChatMessage, QuickReply, WelfareDocument } from '../types/welfare';
+import { ChatMessage, HealthFilterSelection, QuickReply, WelfareDocument } from '../types/welfare';
 import { askWelfareAssistant, getAiRuntimeConfig } from '../services/geminiService';
 import {
   ScenarioId,
   ScenarioSession,
   TurnResult,
   answerQuestion,
+  buildAllHospitalsCompareTurn,
   detectScenario,
   homeTurn,
   isGreetingOrHome,
   repromptQuestion,
   startScenario,
+  submitHealthFilter,
 } from '../services/scenarioEngine';
 import { StorageBackendMode } from '../services/welfareStore';
 import { FormattedText } from './FormattedText';
@@ -70,10 +72,24 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
 
   const goHome = () => applyTurn(homeTurn());
 
+  const handleHealthFilterSubmit = (selection: HealthFilterSelection) => {
+    if (isLoading) return;
+    const { userSummary, turn } = submitHealthFilter(selection, activeDocs);
+    pushUser(userSummary);
+    applyTurn(turn);
+  };
+
+  const handleCompareAllHospitals = () => {
+    if (isLoading) return;
+    pushUser('📊 전체 협약병원 장점 한눈에 비교');
+    applyTurn(buildAllHospitalsCompareTurn(activeDocs));
+  };
+
   const handleQuickReply = (qr: QuickReply) => {
     if (isLoading) return;
     pushUser(qr.label);
     if (qr.kind === 'home') return goHome();
+    if (qr.kind === 'health_compare_all') return applyTurn(buildAllHospitalsCompareTurn(activeDocs));
     if (qr.kind === 'start') return applyTurn(startScenario(qr.value as ScenarioId, activeDocs));
     const session = sessionRef.current;
     if (!session) return goHome();
@@ -222,7 +238,12 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
                 </div>
                 <div className="w-full rounded-2xl rounded-tl-sm border border-slate-200 bg-white p-4">
                   <FormattedText text={msg.content} />
-                  <RichCardRenderer richCard={msg.richCard} />
+                  <RichCardRenderer
+                    richCard={msg.richCard}
+                    isInteractive={msg.id === lastAssistantId && !isLoading}
+                    onSubmitHealthFilter={handleHealthFilterSubmit}
+                    onCompareAllHospitals={handleCompareAllHospitals}
+                  />
                   {msg.sourceTitles && msg.sourceTitles.length > 0 && (
                     <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
                       <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-slate-400">
