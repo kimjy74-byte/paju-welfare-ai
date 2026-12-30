@@ -697,12 +697,12 @@ const shuttleScenario: Scenario = {
 };
 
 // ============================================================================
-// 3. 건강검진 — 조건별 엄격 필터링 + 정밀 가중치 선별 알고리즘
+// 3. 건강검진 — 자유 조건(질환·검사명) 검색 + 제안서 기반 엄격 선별 (없으면 "적당한 병원이 없네요")
 // ============================================================================
 const EXAM_KW: Record<string, string[]> = {
   endo: ['수면내시경', '내시경', '대장'],
   ultra: ['초음파'],
-  mri: ['mri', 'mra', '뇌'],
+  mri: ['mri', 'mra', '뇌혈관', '뇌검사'],
   heart: ['심장', '관상동맥', '심혈관'],
   cost: ['무료', '0원', '추가비용 없', '가성비', '본인부담 없'],
 };
@@ -714,6 +714,55 @@ const EXAM_LABEL: Record<string, string> = {
   heart: '심장 정밀검사',
   cost: '본인부담 0원(가성비)',
 };
+
+// 자유 입력 질환·검사명 -> 실제 협약병원 제안서(basicItems/optionalItems/highlights) 매칭 키워드
+const FREE_EXAM_SYNONYMS: { triggers: string[]; label: string; proposalTerms: string[] }[] = [
+  { triggers: ['유방암', '유방'], label: '유방암(유방 초음파)', proposalTerms: ['유방'] },
+  { triggers: ['폐질환', '폐암', '폐ct', '폐검사', '폐기능', '흡연'], label: '폐질환(저선량 폐CT·폐기능)', proposalTerms: ['폐ct', '폐기능', '폐 ct'] },
+  { triggers: ['갑상선암', '갑상선'], label: '갑상선(초음파·혈액)', proposalTerms: ['갑상선'] },
+  { triggers: ['전립선암', '전립선'], label: '전립선 검사', proposalTerms: ['전립선'] },
+  { triggers: ['척추', '허리', '디스크', '요추', '경추'], label: '척추(요추·경추 CT)', proposalTerms: ['척추', '요추', '경추'] },
+  { triggers: ['골다공증', '골밀도', '뼈'], label: '골밀도 검사', proposalTerms: ['골밀도'] },
+  { triggers: ['안과', '안저', '안압', '녹내장', '눈검사'], label: '안과·안저 검사', proposalTerms: ['안과', '안저', '안압'] },
+  { triggers: ['경동맥', '동맥경화', '혈관'], label: '경동맥·혈관 검사', proposalTerms: ['경동맥', '동맥경화'] },
+  { triggers: ['하복부', '골반', '부인과'], label: '하복부·골반 초음파', proposalTerms: ['하복부', '골반'] },
+  { triggers: ['용종', '위암', '대장암', '소화기'], label: '소화기·용종 정밀', proposalTerms: ['용종', '대장', '위 수면', '소화기'] },
+  { triggers: ['간기능', '간암', '복부'], label: '간·복부 검사', proposalTerms: ['간기능', '상복부', '복부'] },
+];
+
+const CUSTOM_EXAM_STOPWORDS = new Set([
+  '건강검진', '검진', '병원', '협약병원', '추천', '추천해줘', '추천해', '알려줘', '어디', '어디가',
+  '좋은', '곳', '해줘', '해주는', '검사', '검사해주는', '찍어주는', '가능한', '있어', '있나요',
+  '파주', '일산', '서울', '토요일', '주말', '평일', '쪽', '근처', '좀', '위주', '관련',
+]);
+
+function extractCustomExamFromText(rawText: string): { label: string; terms: string[] } | null {
+  const t = rawText.toLowerCase().trim();
+  if (!t) return null;
+
+  // 1) 동의어 사전 우선 매칭 (유방암, 폐질환, 갑상선, 척추 등)
+  for (const entry of FREE_EXAM_SYNONYMS) {
+    if (entry.triggers.some((tr) => t.includes(tr))) {
+      return { label: entry.label, terms: entry.proposalTerms };
+    }
+  }
+
+  // 2) 사전에 없는 임의의 질환/검사명 추출 (예: "PET-CT", "치매", "알레르기", "유전자")
+  const tokens = t
+    .replace(/[?!.,()]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/(검사해주는|해주는|검사|검진|질환|에서|으로|을|를|이|가|은|는|도)$/g, '').trim())
+    .filter((w) => w.length >= 2 && !CUSTOM_EXAM_STOPWORDS.has(w));
+
+  if (tokens.length === 0) return null;
+  // 프리셋 EXAM_KW에 이미 걸리는 단어만 있으면 customExam으로 중복 취급하지 않음
+  const presetWords = Object.values(EXAM_KW).flat();
+  const nonPreset = tokens.filter((w) => !presetWords.some((p) => w.includes(p) || p.includes(w)));
+  if (nonPreset.length === 0) return null;
+
+  const label = nonPreset.join(' ');
+  return { label, terms: nonPreset };
+}
 
 function matchesHospitalRegion(h: HealthHospitalItem, regionKey: string): boolean {
   if (!regionKey || regionKey === 'any') return true;
@@ -727,6 +776,19 @@ function matchesHospitalRegion(h: HealthHospitalItem, regionKey: string): boolea
 function hospitalSupportsSaturday(h: HealthHospitalItem): boolean {
   const w = h.weekendAvailable;
   return (w.includes('토요일') || w.includes('주말 가능')) && !w.includes('불가') && !w.includes('미운영');
+}
+
+function evaluateCustomExam(
+  h: HealthHospitalItem,
+  customLabel: string,
+  customTerms: string[]
+): { score: number; matched: boolean; reason?: string; caveat?: string } {
+  const proposalText = `${h.basicItems} ${h.optionalItems} ${h.costInfo} ${h.highlights}`.toLowerCase();
+  const hitTerm = customTerms.find((term) => proposalText.includes(term.toLowerCase()));
+  if (hitTerm) {
+    return { score: 10, matched: true, reason: `${customLabel} 항목 확인됨` };
+  }
+  return { score: 0, matched: false, caveat: `제안서에 ${customLabel} 항목 없음` };
 }
 
 function evaluateHospitalExam(
@@ -797,12 +859,24 @@ const healthScenario: Scenario = {
   id: 'health',
   emoji: '🏥',
   label: '건강검진 병원 추천',
-  keywords: ['검진', '내시경', '초음파', 'mri', 'mra', '협약병원', '건강검진'],
-  intro: '조건에 딱 맞는 협약 검진병원만 엄선해 드릴게요.\n',
+  keywords: [
+    '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet',
+    '유방암', '폐질환', '폐암', '갑상선', '전립선', '척추', '골밀도', '심장',
+    '안과', '경동맥', '치매', '검사해주는', '병원 추천',
+  ],
+  intro: '조건에 딱 맞는 협약 검진병원을 찾아드릴게요.\n',
   prefill: (text): Record<string, string> => {
     const t = text.toLowerCase();
+    const res: Record<string, string> = {};
     const hit = Object.keys(EXAM_KW).filter((k) => EXAM_KW[k].some((kw) => t.includes(kw)));
-    return hit.length > 0 ? { exam: hit.join(',') } : {};
+    const custom = extractCustomExamFromText(text);
+    if (hit.length > 0) res.exam = hit.join(',');
+    if (custom) {
+      res.customExamLabel = custom.label;
+      res.customExamTerms = custom.terms.join('|');
+      if (!res.exam) res.exam = 'custom';
+    }
+    return res;
   },
   questions: [
     {
@@ -817,7 +891,7 @@ const healthScenario: Scenario = {
     },
     {
       id: 'exam',
-      text: '가장 중요하게 보시는 검사나 조건은 무엇인가요?',
+      text: '어떤 검사나 질환 위주로 찾으시나요? 아래에서 고르시거나 **유방암, 폐질환, 갑상선, 척추CT**처럼 원하시는 조건을 자유롭게 입력해 주세요!',
       options: () => [
         { value: 'endo,ultra', label: '위·대장 수면내시경 + 초음파', keywords: ['내시경이랑 초음파', '수면내시경 + 초음파'] },
         { value: 'endo', label: '위·대장 수면내시경', keywords: ['내시경', '대장', '수면'] },
@@ -847,7 +921,12 @@ const healthScenario: Scenario = {
     }
     if (hospitals.length === 0) return { text: GUARD };
 
-    const exams = (slots.exam || '').split(',').filter((k) => k && k !== 'none');
+    const exams = (slots.exam || '')
+      .split(',')
+      .filter((k) => k && k !== 'none' && k !== 'custom');
+    const customLabel = slots.customExamLabel || '';
+    const customTerms = (slots.customExamTerms || '').split('|').filter(Boolean);
+
     const regionKey = slots.region || 'any';
     const regionWord =
       regionKey === 'paju' ? '파주' : regionKey === 'ilsan' ? '일산' : regionKey === 'seoul' ? '서울' : '';
@@ -857,6 +936,9 @@ const healthScenario: Scenario = {
       const regionOk = matchesHospitalRegion(h, regionKey);
       const satOk = !wantSat || hospitalSupportsSaturday(h);
       const examResults = exams.map((e) => evaluateHospitalExam(h, e));
+      if (customLabel && customTerms.length > 0) {
+        examResults.push(evaluateCustomExam(h, customLabel, customTerms));
+      }
       const allExamsOk = examResults.every((r) => r.matched);
 
       const reasons: string[] = [];
@@ -878,50 +960,63 @@ const healthScenario: Scenario = {
       const examScoreSum = examResults.reduce((acc, r) => acc + r.score, 0);
       const zeroCostBonus = h.costInfo.includes('본인부담 0원') || h.costInfo.includes('추가금 없음') ? 1 : 0;
 
-      // 티어 산정: 1 = 모든 필수 조건 완벽 일치, 2 = 지역·주말 중 1개만 차이, 3 = 그 외
+      // 티어: 1 = 모든 조건 일치, 2 = 검사 조건은 만족하지만 지역/주말 중 1개 차이
       let tier = 3;
       if (regionOk && satOk && allExamsOk) tier = 1;
-      else if (satOk && allExamsOk) tier = 2; // 주말·검사는 맞지만 인접 지역 대안
-      else if (regionOk && satOk) tier = 2; // 지역·주말은 맞지만 검사 일부 차이
+      else if (allExamsOk && (satOk || regionOk)) tier = 2;
 
       const totalScore = examScoreSum + (regionOk ? 8 : 0) + (satOk ? 8 : -10) + zeroCostBonus;
 
       return { h, tier, totalScore, regionOk, satOk, allExamsOk, reasons, caveats };
     });
 
-    // 1순위: 완벽 일치(tier 1)만 선별!
+    const examCondLabels = [
+      ...exams.map((e) => EXAM_LABEL[e]),
+      ...(customLabel ? [customLabel] : []),
+    ];
+    const cond = [
+      regionWord ? `${regionWord} 지역` : '전체 지역',
+      examCondLabels.length ? examCondLabels.join(' + ') : '기본 종합검진',
+      wantSat ? '토요일 검진 필수' : '평일/주말 무관',
+    ].join(' · ');
+
+    // 1순위: 모든 조건 완벽 일치(tier 1)
     const tier1 = evaluated
       .filter((x) => x.tier === 1)
       .sort((a, b) => b.totalScore - a.totalScore);
 
+    // 요청한 검사/질환 항목 자체가 제안서에 아예 없는 경우 -> 억지 추천 없이 "적당한 병원이 없네요" 명확 안내!
+    const anyExamMatched = evaluated.some((x) => x.allExamsOk);
+    if (!anyExamMatched) {
+      return {
+        text:
+          `현재 등록된 협약병원 제안서에는 **${examCondLabels.join(', ')}** 관련 항목이 확인되지 않아 **적당한 병원이 없네요.**\n\n` +
+          `다른 검사 조건으로 다시 찾아보시거나, 세부 검진 가능 여부는 행정지원과 직원복지팀(\`031-940-4152\`) 또는 희망 병원에 직접 문의해 주세요.`,
+        sourceTitles: titles,
+      };
+    }
+
     let finalPicks = tier1.slice(0, 3);
     let fallbackNotice = '';
 
-    // 완벽 일치 병원이 0곳일 때만 가장 조건이 가까운 대안(주말 필수 조건 최우선 유지!)을 투명하게 제시
+    // 검사 항목은 있지만 요청 지역·주말 조합에 딱 맞는 병원이 0곳인 경우
     if (finalPicks.length === 0) {
       const tier2 = evaluated
-        .filter((x) => x.tier === 2)
+        .filter((x) => x.tier === 2 && x.satOk)
         .sort((a, b) => b.totalScore - a.totalScore);
 
       if (tier2.length > 0) {
         finalPicks = tier2.slice(0, 2);
-        if (regionWord && wantSat) {
-          fallbackNotice = `\n\n※ **안내:** 현재 등록된 **${regionWord}** 권역 협약병원 중에는 토요일 검진이 가능한 곳이 없어, **토요일 검진이 가능한 가장 가까운 대안 병원**을 선별했습니다.`;
-        } else {
-          fallbackNotice = `\n\n※ **안내:** 입력하신 모든 조건을 100% 동시에 만족하는 병원이 없어, 핵심 조건에 가장 가까운 대안 병원을 선별했습니다.`;
-        }
+        fallbackNotice = `\n\n※ **안내:** 요청하신 **${regionWord || '조건'}**에 딱 맞는 병원은 없지만, **${examCondLabels.join(', ')}** 검사가 가능한 가장 가까운 대안 병원을 함께 안내해 드립니다.`;
       } else {
-        finalPicks = evaluated.sort((a, b) => b.totalScore - a.totalScore).slice(0, 2);
-        fallbackNotice = `\n\n※ **안내:** 선택하신 조건을 모두 충족하는 협약병원이 등록 자료에 없어, 참고하실 수 있는 상위 병원을 안내합니다.`;
+        return {
+          text:
+            `**[${cond}]** 조건을 모두 만족하는 **적당한 병원이 없네요.**\n\n` +
+            `지역을 '상관없어요'로 넓히시거나 평일 검진으로 조건을 바꿔 다시 찾아보시겠어요?`,
+          sourceTitles: titles,
+        };
       }
     }
-
-    const cond =
-      [
-        regionWord ? `${regionWord} 지역` : '전체 지역',
-        exams.length ? exams.map((e) => EXAM_LABEL[e]).join(' + ') : '기본 종합검진',
-        wantSat ? '토요일 검진 필수' : '평일/주말 무관',
-      ].join(' · ');
 
     const lines = finalPicks.map((x, i) => {
       const okLine = x.reasons.length ? `\n   - ✅ 일치 조건: ${x.reasons.join(', ')}` : '';
@@ -1162,6 +1257,22 @@ export function answerQuestion(
       }
       return progress('shuttle', slots, docs);
     }
+  }
+
+  // 건강검진 시나리오에서 검사/질환 질문에 자유 텍스트(예: "유방암", "폐질환", "치매", "PET-CT")를 입력한 경우 수용
+  if (session.id === 'health' && session.pending === 'exam' && input.text && !input.value) {
+    const presetChosen = pickByText(q.options({ slots, docs }), input.text);
+    if (presetChosen) {
+      slots.exam = presetChosen.value;
+      return progress('health', slots, docs);
+    }
+    const custom = extractCustomExamFromText(input.text);
+    const label = custom?.label || input.text.trim();
+    const terms = custom?.terms || [input.text.trim()];
+    slots.exam = 'custom';
+    slots.customExamLabel = label;
+    slots.customExamTerms = terms.join('|');
+    return progress('health', slots, docs);
   }
 
   const opts = q.options({ slots, docs });
