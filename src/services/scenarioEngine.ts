@@ -731,9 +731,9 @@ const FREE_EXAM_SYNONYMS: { triggers: string[]; label: string; proposalTerms: st
 ];
 
 const CUSTOM_EXAM_STOPWORDS = new Set([
-  '건강검진', '검진', '병원', '협약병원', '추천', '추천해줘', '추천해', '알려줘', '어디', '어디가',
+  '건강검진', '건강', '검진', '병원', '협약병원', '추천', '추천해줘', '추천해', '알려줘', '어디', '어디가',
   '좋은', '곳', '해줘', '해주는', '검사', '검사해주는', '찍어주는', '가능한', '있어', '있나요',
-  '파주', '일산', '서울', '토요일', '주말', '평일', '쪽', '근처', '좀', '위주', '관련',
+  '파주', '일산', '서울', '토요일', '주말', '평일', '쪽', '근처', '좀', '위주', '관련', '종합검진',
 ]);
 
 function extractCustomExamFromText(rawText: string): { label: string; terms: string[] } | null {
@@ -751,6 +751,7 @@ function extractCustomExamFromText(rawText: string): { label: string; terms: str
   const tokens = t
     .replace(/[?!.,()]/g, ' ')
     .split(/\s+/)
+    .filter((w) => w.length >= 2 && !CUSTOM_EXAM_STOPWORDS.has(w))
     .map((w) => w.replace(/(검사해주는|해주는|검사|검진|질환|에서|으로|을|를|이|가|은|는|도)$/g, '').trim())
     .filter((w) => w.length >= 2 && !CUSTOM_EXAM_STOPWORDS.has(w));
 
