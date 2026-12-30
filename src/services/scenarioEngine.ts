@@ -715,24 +715,27 @@ const EXAM_LABEL: Record<string, string> = {
   cost: '본인부담 0원(가성비)',
 };
 
-// 자유 입력 질환·신체부위·검사명 -> 실제 협약병원 제안서 매칭 키워드
+// 자유 입력 질환·질병명·신체부위·검사명 -> 실제 협약병원 제안서 매칭 키워드
 const FREE_EXAM_SYNONYMS: { triggers: string[]; label: string; proposalTerms: string[] }[] = [
-  // 협약병원 제안서에 실제로 존재하는 항목들
-  { triggers: ['유방암', '유방'], label: '유방암(유방 초음파)', proposalTerms: ['유방'] },
-  { triggers: ['폐질환', '폐암', '폐ct', '폐검사', '폐기능', '흡연', '기침'], label: '폐질환(저선량 폐CT·폐기능)', proposalTerms: ['폐ct', '폐기능', '폐 ct'] },
-  { triggers: ['갑상선암', '갑상선'], label: '갑상선(초음파·혈액)', proposalTerms: ['갑상선'] },
-  { triggers: ['전립선암', '전립선'], label: '전립선 검사', proposalTerms: ['전립선'] },
-  { triggers: ['척추', '허리', '디스크', '요추', '경추'], label: '척추(요추·경추 CT)', proposalTerms: ['척추', '요추', '경추'] },
-  { triggers: ['골다공증', '골밀도', '뼈'], label: '골밀도 검사', proposalTerms: ['골밀도'] },
-  { triggers: ['안과', '안저', '안압', '녹내장', '백내장', '눈검사'], label: '안과·안저 검사', proposalTerms: ['안과', '안저', '안압'] },
-  { triggers: ['경동맥', '동맥경화', '혈관'], label: '경동맥·혈관 검사', proposalTerms: ['경동맥', '동맥경화'] },
-  { triggers: ['하복부', '골반'], label: '하복부·골반 초음파', proposalTerms: ['하복부', '골반'] },
-  { triggers: ['용종', '위암', '대장암', '소화기'], label: '소화기·용종 정밀', proposalTerms: ['용종', '대장', '위 수면', '소화기'] },
-  { triggers: ['간기능', '간암', '지방간', '복부'], label: '간·복부 검사', proposalTerms: ['간기능', '상복부', '복부'] },
-  { triggers: ['당뇨', '혈당'], label: '당뇨(혈당) 검사', proposalTerms: ['당뇨', '혈당'] },
-  { triggers: ['신장', '콩팥'], label: '신장기능 검사', proposalTerms: ['신장'] },
-  { triggers: ['청력', '난청', '이비인후'], label: '청력 검사', proposalTerms: ['청력'] },
-  { triggers: ['스트레스', '자율신경'], label: '스트레스·자율신경 검사', proposalTerms: ['스트레스', '자율신경'] },
+  // 협약병원 제안서에 실제로 존재하는 항목들과 연결되는 대표 질병·증상
+  { triggers: ['유방암', '유방결절', '유방통', '유방'], label: '유방암·유방질환 (유방 초음파)', proposalTerms: ['유방'] },
+  { triggers: ['폐질환', '폐암', '폐렴', '천식', '기관지염', 'copd', '폐ct', '폐검사', '폐기능', '흡연', '만성기침', '기침'], label: '폐질환 (저선량 폐CT·폐기능)', proposalTerms: ['폐ct', '폐기능', '폐 ct'] },
+  { triggers: ['갑상선암', '갑상선결절', '갑상선기능', '갑상선'], label: '갑상선 질환 (갑상선 초음파·혈액)', proposalTerms: ['갑상선'] },
+  { triggers: ['전립선암', '전립선비대증', '전립선염', '전립선'], label: '전립선 질환 (전립선 초음파)', proposalTerms: ['전립선'] },
+  { triggers: ['척추관협착', '허리디스크', '목디스크', '척추', '허리', '디스크', '요추', '경추'], label: '척추·디스크 (요추·경추 CT)', proposalTerms: ['척추', '요추', '경추'] },
+  { triggers: ['골다공증', '골감소증', '골밀도', '뼈'], label: '골다공증 (골밀도 검사)', proposalTerms: ['골밀도'] },
+  { triggers: ['녹내장', '백내장', '황반변성', '안과', '안저', '안압', '눈검사'], label: '안과 질환 (안저·안압 검사)', proposalTerms: ['안과', '안저', '안압'] },
+  { triggers: ['뇌졸중', '뇌경색', '뇌출혈', '중풍', '뇌동맥류', '편두통', '두통', '어지럼증'], label: '뇌혈관 질환 (뇌 MRI·MRA·CT)', proposalTerms: ['뇌mra', '뇌 mri', '뇌ct', '뇌·폐 ct', '경동맥'] },
+  { triggers: ['협심증', '심근경색', '부정맥', '심부전', '심장병', '가슴통증', '흉통'], label: '심혈관 질환 (심장초음파·관상동맥 CT)', proposalTerms: ['심장초음파', '관상동맥', '심혈관', '심전도'] },
+  { triggers: ['고혈압', '고지혈증', '이상지질혈증', '콜레스테롤', '동맥경화', '경동맥', '혈관'], label: '고혈압·혈관질환 (경동맥초음파·동맥경화도)', proposalTerms: ['경동맥', '동맥경화', '심장초음파', '관상동맥'] },
+  { triggers: ['위염', '역류성식도염', '식도염', '위궤양', '위암', '속쓰림', '소화불량'], label: '위·식도 질환 (위 수면내시경)', proposalTerms: ['위 수면', '위·대장', '소화기'] },
+  { triggers: ['대장암', '대장용종', '용종', '과민성대장', '혈변', '소화기'], label: '대장·소화기 질환 (대장 수면내시경·용종)', proposalTerms: ['용종', '대장', '소화기'] },
+  { triggers: ['지방간', '간염', '간경화', '간암', '담석', '담낭염', '간기능', '복부'], label: '간·담낭 질환 (상복부 초음파·간기능)', proposalTerms: ['간기능', '상복부'] },
+  { triggers: ['자궁근종', '난소낭종', '하복부', '골반'], label: '부인과·골반 질환 (하복부·골반 초음파)', proposalTerms: ['하복부', '골반'] },
+  { triggers: ['당뇨병', '당뇨', '혈당'], label: '당뇨병 (혈액·혈당 정밀검사)', proposalTerms: ['당뇨', '혈액정밀', '정밀혈액'] },
+  { triggers: ['신장병', '신부전', '신장염', '신장', '콩팥'], label: '신장 질환 (신장기능·소변·복부초음파)', proposalTerms: ['신장', '소변'] },
+  { triggers: ['난청', '이명', '청력', '이비인후'], label: '청력·이비인후 질환 (청력 검사)', proposalTerms: ['청력'] },
+  { triggers: ['불면증', '우울', '만성피로', '스트레스', '자율신경'], label: '스트레스·자율신경 검사', proposalTerms: ['스트레스', '자율신경'] },
 
   // 자주 묻지만 제안서 내 유무를 엄격하게 대조해야 하는 질환·부위·특수검사
   { triggers: ['관절염', '류마티스', '관절'], label: '관절염', proposalTerms: ['관절염', '관절', '류마티스'] },
@@ -749,6 +752,80 @@ const FREE_EXAM_SYNONYMS: { triggers: string[]; label: string; proposalTerms: st
   { triggers: ['수면다원', '코골이', '수면무호흡'], label: '수면다원검사', proposalTerms: ['수면다원', '무호흡'] },
   { triggers: ['통풍', '요산'], label: '통풍', proposalTerms: ['통풍', '요산'] },
 ];
+
+const PROPOSAL_EXAM_TOKENS = [
+  '수면내시경', '대장', '위내시경', '용종', '초음파', '상복부', '하복부', '골반',
+  '갑상선', '경동맥', '유방', '전립선', '심장초음파', '심장', '관상동맥', '심전도',
+  '뇌mra', 'mra', 'mri', '폐ct', '뇌ct', '척추ct', '요추', '경추', 'ct',
+  '골밀도', '동맥경화', '안저', '안압', '안과', '청력', '혈액', '암표지자',
+  '당뇨', '간기능', '신장', '스트레스', '자율신경',
+];
+
+/**
+ * 관리자가 /admin에서 업로드한 질병명·검사 매핑 문서(summaryMarkdown)를 실시간 스캔하여
+ * 사용자가 입력한 질병명에 해당하는 추천 검사 항목 및 직접 언급된 병원명을 추출합니다.
+ */
+function findDiseaseGuidanceInUploadedDocs(
+  queryTerms: string[],
+  docs: WelfareDocument[]
+): {
+  matchedDocTitles: string[];
+  recommendedExams: string[];
+  directHospitalNames: string[];
+  matchedSnippet?: string;
+} {
+  const matchedDocTitles: string[] = [];
+  const examSet = new Set<string>();
+  const directHospitalNames: string[] = [];
+  let matchedSnippet: string | undefined;
+
+  const normalizedTerms = queryTerms.map((t) => t.toLowerCase().trim()).filter((t) => t.length >= 2);
+  if (normalizedTerms.length === 0) {
+    return { matchedDocTitles, recommendedExams: [], directHospitalNames };
+  }
+
+  for (const doc of docs) {
+    // 병원별 기본 카드 문서가 아닌 업로드 질병 가이드/참고 문서(또는 건강검진 추가 문서) 모두 검색
+    const lines = doc.summaryMarkdown.split('\n').map((l) => l.trim()).filter(Boolean);
+    let docHit = false;
+
+    for (const line of lines) {
+      const lowerLine = line.toLowerCase();
+      if (!normalizedTerms.some((term) => lowerLine.includes(term))) continue;
+
+      docHit = true;
+      if (!matchedSnippet) {
+        matchedSnippet = line.replace(/^[|*\-\s]+|[|\s]+$/g, '').slice(0, 120);
+      }
+
+      // 해당 행/문장에 포함된 검사 키워드 추출
+      for (const token of PROPOSAL_EXAM_TOKENS) {
+        if (lowerLine.includes(token)) {
+          examSet.add(token);
+        }
+      }
+
+      // 해당 행/문장에 병원명이 직접 적혀 있는지 확인
+      const hospMatch = line.match(/([가-힣A-Za-z0-9]{2,14}(?:병원|건진센터|검진센터|의료원))/g);
+      if (hospMatch) {
+        for (const hm of hospMatch) {
+          if (!directHospitalNames.includes(hm)) directHospitalNames.push(hm);
+        }
+      }
+    }
+
+    if (docHit && !matchedDocTitles.includes(doc.title)) {
+      matchedDocTitles.push(doc.title);
+    }
+  }
+
+  return {
+    matchedDocTitles,
+    recommendedExams: Array.from(examSet),
+    directHospitalNames,
+    matchedSnippet,
+  };
+}
 
 const CUSTOM_EXAM_STOPWORDS = new Set([
   '건강검진', '건강', '검진', '병원', '협약병원', '협약', '추천', '추천해줘', '추천해', '알려줘', '알려',
@@ -901,8 +978,10 @@ const healthScenario: Scenario = {
   label: '건강검진 병원 추천',
   keywords: [
     '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet',
-    '유방암', '폐질환', '폐암', '갑상선', '전립선', '척추', '골밀도', '심장',
-    '안과', '경동맥', '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장',
+    '유방암', '폐질환', '폐암', '폐렴', '천식', '갑상선', '전립선', '척추', '디스크', '골밀도', '골다공증',
+    '심장', '협심증', '심근경색', '부정맥', '고혈압', '고지혈증', '뇌졸중', '뇌경색',
+    '위염', '식도염', '지방간', '간염', '담석', '안과', '녹내장', '백내장', '경동맥',
+    '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장', '자궁', '신장',
     '검사해주는', '병원 추천', '아파',
   ],
   intro: '조건에 딱 맞는 협약 검진병원을 찾아드릴게요.\n',
@@ -968,6 +1047,15 @@ const healthScenario: Scenario = {
     const customLabel = slots.customExamLabel || '';
     const customTerms = (slots.customExamTerms || '').split('|').filter(Boolean);
 
+    // 관리자가 /admin에서 업로드한 질병명·검사 매핑 문서 실시간 조회
+    const uploadedDiseaseMatch = customLabel
+      ? findDiseaseGuidanceInUploadedDocs([customLabel, ...customTerms], docs)
+      : { matchedDocTitles: [], recommendedExams: [], directHospitalNames: [] };
+
+    const effectiveCustomTerms = Array.from(
+      new Set([...customTerms, ...uploadedDiseaseMatch.recommendedExams])
+    );
+
     const regionKey = slots.region || 'any';
     const regionWord =
       regionKey === 'paju' ? '파주' : regionKey === 'ilsan' ? '일산' : regionKey === 'seoul' ? '서울' : '';
@@ -977,8 +1065,24 @@ const healthScenario: Scenario = {
       const regionOk = matchesHospitalRegion(h, regionKey);
       const satOk = !wantSat || hospitalSupportsSaturday(h);
       const examResults = exams.map((e) => evaluateHospitalExam(h, e));
-      if (customLabel && customTerms.length > 0) {
-        examResults.push(evaluateCustomExam(h, customLabel, customTerms));
+      if (customLabel && effectiveCustomTerms.length > 0) {
+        const directBoost = uploadedDiseaseMatch.directHospitalNames.some(
+          (name) => h.hospitalName.includes(name) || name.includes(h.hospitalName)
+        );
+        if (directBoost) {
+          examResults.push({
+            score: 14,
+            matched: true,
+            reason: `등록된 질병 자료에 ${customLabel} 추천 병원으로 명시됨`,
+          });
+        } else {
+          const baseEval = evaluateCustomExam(h, customLabel, effectiveCustomTerms);
+          if (baseEval.matched && uploadedDiseaseMatch.recommendedExams.length > 0) {
+            baseEval.reason = `${customLabel} 권장 검사(${uploadedDiseaseMatch.recommendedExams.slice(0, 3).join(', ')}) 가능`;
+            baseEval.score += 2;
+          }
+          examResults.push(baseEval);
+        }
       }
       const allExamsOk = examResults.every((r) => r.matched);
 
