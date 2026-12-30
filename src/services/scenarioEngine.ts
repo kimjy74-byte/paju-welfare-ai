@@ -195,7 +195,7 @@ const funeralScenario: Scenario = {
   id: 'funeral',
   emoji: '🕯️',
   label: '장례 서비스 (긴급)',
-  keywords: ['장례', '장제', '돌아가', '별세', '상조', '부고', '빈소', '임종', '상을 당', '조문', '사망', '조의금', '경조휴가'],
+  keywords: ['장례', '장제', '돌아가셨', '돌아가신', '돌아가시', '별세', '상조', '부고', '빈소', '임종', '상을 당', '조문', '사망', '조의금', '경조휴가'],
   intro: '갑작스러운 일로 얼마나 경황이 없으실까요. 깊은 위로의 말씀을 드립니다.\n지원 범위를 정확히 안내해 드리기 위해 두 가지만 여쭤볼게요.\n\n',
   questions: [
     {
@@ -853,8 +853,8 @@ function extractCustomExamFromText(rawText: string): { label: string; terms: str
   // 2) 사전에 없는 임의의 질환/신체부위명에서 한국어 서술어·증상 어미·조사 깔끔하게 제거
   const cleaned = t
     .replace(/[?!.,()~]/g, ' ')
-    // 명사에 바로 붙은 증상 서술어 제거 ("무릎아파" -> "무릎", "손목시려요" -> "손목")
-    .replace(/(아파요|아파|아픈데|아픈|아픔|시려요|시려|시린|저려요|저려|저린|쑤셔요|쑤셔|쑤신|결려요|결려|결린|불편해요|불편해|불편한|안좋아요|안좋아|잘하는|잘보는|봐주는|해주는|찍어주는|검사해주는)/g, ' ')
+    // 명사에 바로 붙은 증상 서술어 제거 ("무릎아파" -> "무릎", 단 "아파트"는 제외)
+    .replace(/(아파요|아파(?!트)|아픈데|아픈|아픔|시려요|시려|시린|저려요|저려|저린|쑤셔요|쑤셔|쑤신|결려요|결려|결린|불편해요|불편해|불편한|안좋아요|안좋아|잘하는|잘보는|봐주는|해주는|찍어주는|검사해주는)/g, ' ')
     .trim();
 
   const tokens = cleaned
@@ -1195,12 +1195,12 @@ const healthScenario: Scenario = {
   emoji: '🏥',
   label: '건강검진 병원 추천',
   keywords: [
-    '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet',
+    '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet-ct', 'petct',
     '유방암', '폐질환', '폐암', '폐렴', '천식', '갑상선', '전립선', '척추', '디스크', '골밀도', '골다공증',
     '심장', '협심증', '심근경색', '부정맥', '고혈압', '고지혈증', '뇌졸중', '뇌경색',
     '위염', '식도염', '지방간', '간염', '담석', '안과', '녹내장', '백내장', '경동맥',
-    '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장', '자궁', '신장',
-    '검사해주는', '병원 추천', '병원 비교', '장점 비교', '어느 병원', '아파',
+    '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장', '자궁', '신장병', '신장질환', '신장기능',
+    '검사해주는', '병원 추천', '병원 비교', '장점 비교', '어느 병원',
   ],
   intro: '조건에 딱 맞는 협약 검진병원을 찾아드릴게요.\n',
   prefill: (text): Record<string, string> => parseHealthSlotsFromText(text),
@@ -1510,6 +1510,33 @@ export function isGreetingOrHome(text: string): boolean {
   return /^(안녕|하이|hi|hello|도움|도와|처음|메뉴|홈|시작)/i.test(text.trim());
 }
 
+const EXPLICIT_SWITCH_KEYWORDS: Record<ScenarioId, string[]> = {
+  funeral: ['장례', '장제', '상조', '부고', '빈소', '경조휴가'],
+  shuttle: ['셔틀', '통근버스', '통근 버스', '셔틀버스'],
+  health: ['건강검진', '협약병원', '검진병원', '병원 추천', '병원 비교'],
+  childcare: ['출산', '육아', '모성보호', '어린이집', '육아휴직', '육아시간'],
+  flu: ['독감', '예방접종', '인플루엔자'],
+  resort: ['휴양시설', '콘도', '리조트'],
+};
+
+/**
+ * 이미 특정 복지 시나리오를 진행 중일 때는 사용자가 다른 서비스명을 명시적으로 말한 경우에만 전환
+ */
+export function detectExplicitScenarioSwitch(
+  text: string,
+  currentId: ScenarioId
+): ScenarioId | null {
+  const t = text.toLowerCase();
+  if (currentId !== 'health' && isHealthCompareIntent(text)) return 'health';
+  for (const id of DETECT_PRIORITY) {
+    if (id === currentId) continue;
+    if (EXPLICIT_SWITCH_KEYWORDS[id].some((kw) => t.includes(kw))) {
+      return id;
+    }
+  }
+  return null;
+}
+
 export function detectScenario(text: string): ScenarioId | null {
   if (isHealthCompareIntent(text)) return 'health';
   const t = text.toLowerCase();
@@ -1681,19 +1708,35 @@ export function answerQuestion(
   return progress(session.id, slots, docs);
 }
 
-export function repromptQuestion(session: ScenarioSession, docs: WelfareDocument[]): TurnResult {
+export function repromptQuestion(
+  session: ScenarioSession,
+  docs: WelfareDocument[],
+  unmatchedText?: string
+): TurnResult {
   const slots = { ...session.slots };
+  const quoted = unmatchedText?.trim() ? `**'${unmatchedText.trim()}'**` : '입력하신 내용';
+
   if (session.id === 'health' && session.pending === 'health_all') {
     return buildHealthFilterTurn(
       slots,
       docs,
-      '아래 카드에서 원하시는 조건을 한 번에 클릭하시거나, 질환·검사명을 직접 입력해 주세요.\n\n'
+      `${quoted}은(는) 현재 건강검진 안내에서 확인할 수 없어요.\n아래 카드에서 조건을 직접 클릭하시거나, 다른 복지 분야를 원하시면 [🏠 처음으로]를 눌러 주세요.\n\n`
     );
   }
+
+  if (session.id === 'shuttle') {
+    return progress(
+      session.id,
+      slots,
+      docs,
+      `등록된 2027년 통근버스 노선 자료에 ${quoted} 정류장(위치) 정보가 없어 정확한 노선을 알 수 없습니다.\n가까운 **동·읍·면·마을·역 이름**(예: 금촌, 문산, 운정, 교하, 가람, 산내, 대화역)을 입력하시거나 아래에서 직접 선택해 주세요.\n\n`
+    );
+  }
+
   return progress(
     session.id,
     slots,
     docs,
-    '죄송해요, 입력하신 위치를 찾지 못했어요. 아래에서 가장 가까운 항목을 골라 주시거나 동네 이름을 다시 말씀해 주세요.\n\n'
+    `${quoted}은(는) 현재 진행 중인 **${SCENARIOS[session.id].label}** 안내 자료에서 확인할 수 없습니다. 아래 선택지 중에서 골라 주시거나 [🏠 처음으로]를 눌러 주세요.\n\n`
   );
 }

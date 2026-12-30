@@ -8,6 +8,7 @@ import {
   TurnResult,
   answerQuestion,
   buildAllHospitalsCompareTurn,
+  detectExplicitScenarioSwitch,
   detectScenario,
   homeTurn,
   isGreetingOrHome,
@@ -103,21 +104,23 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
     setInputText('');
     pushUser(text);
 
-    if (isGreetingOrHome(text) && !sessionRef.current) return goHome();
+    if (isGreetingOrHome(text)) return goHome();
 
-    // 1) 진행 중인 질문에 대한 답인지 확인
+    // 1) 진행 중인 시나리오가 있으면 해당 분야 안에서만 처리 (다른 서비스명을 명시한 경우에만 전환)
     const session = sessionRef.current;
     if (session) {
       const turn = answerQuestion(session, { text }, activeDocs);
       if (turn) return applyTurn(turn);
+
+      const explicitSwitch = detectExplicitScenarioSwitch(text, session.id);
+      if (explicitSwitch) return applyTurn(startScenario(explicitSwitch, activeDocs, text));
+
+      return applyTurn(repromptQuestion(session, activeDocs, text));
     }
 
-    // 2) 새로운 서비스 문의로 시작할 수 있는지 확인
+    // 2) 대기 상태(홈)에서 새로운 서비스 문의로 시작할 수 있는지 확인
     const intent = detectScenario(text);
     if (intent) return applyTurn(startScenario(intent, activeDocs, text));
-
-    // 3) 진행 중인 질문을 이해하지 못한 경우 → 다시 질문
-    if (session && text.length <= 12) return applyTurn(repromptQuestion(session, activeDocs));
 
     // 4) 시나리오에 없는 자유 질문 → Gemini AI (미연결 시 기본 안내 엔진)
     sessionRef.current = null;
