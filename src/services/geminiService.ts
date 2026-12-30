@@ -690,51 +690,93 @@ function structureDocumentLocally(
 
   if (category === '건강검진(병원별)') {
     const hospitals: HealthHospitalItem[] = [];
+    const seenNames = new Set<string>();
 
-    // 마크다운 테이블 행 파싱 시도
-    const tableLines = rawText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith('|') && l.endsWith('|') && !l.includes('---'));
+    const parseTableRows = (rows: string[][]) => {
+      if (rows.length < 2) return;
+      // 제목 행이 맨 위에 있는 경우를 대비해 실제 헤더 행을 동적으로 탐색
+      const headerRowIdx = rows.findIndex((cols) =>
+        cols.some((c) => ['병원', '기관', '명칭', '센터', '의료원'].some((k) => c.includes(k)))
+      );
+      if (headerRowIdx < 0 || headerRowIdx >= rows.length - 1) return;
 
-    if (tableLines.length >= 2) {
-      const headers = tableLines[0]
-        .split('|')
-        .slice(1, -1)
-        .map((h) => h.trim());
-
+      const headers = rows[headerRowIdx].map((h) => h.trim());
       const findCol = (keywords: string[]) =>
         headers.findIndex((h) => keywords.some((k) => h.includes(k)));
 
-      const nameIdx = findCol(['병원', '기관', '명칭', '센터']);
-      const regionIdx = findCol(['지역', '위치', '주소', '권역']);
-      const phoneIdx = findCol(['전화', '연락처', '예약', '문의']);
-      const basicIdx = findCol(['기본', '필수', '공통']);
-      const optIdx = findCol(['선택', '특화', '추가검사', '내시경', '초음파']);
-      const costIdx = findCol(['비용', '금액', '수가', '지원', '부담']);
-      const weekIdx = findCol(['주말', '토요', '요일', '운영']);
-      const highIdx = findCol(['특징', '비고', '장점', '요약', '안내']);
+      const nameIdx = findCol(['병원', '기관', '명칭', '센터', '의료원']);
+      if (nameIdx < 0) return;
 
-      if (nameIdx >= 0) {
-        for (const rowLine of tableLines.slice(1)) {
-          const cols = rowLine
+      const regionIdx = findCol(['지역', '위치', '주소', '권역', '소재지']);
+      const phoneIdx = findCol(['전화', '연락처', '예약', '문의', '대표번호']);
+      const basicIdx = findCol(['기본', '필수', '공통']);
+      const optIdx = findCol(['선택', '특화', '추가검사', '내시경', '초음파', '정밀']);
+      const costIdx = findCol(['비용', '금액', '수가', '지원', '부담', '단가']);
+      const weekIdx = findCol(['주말', '토요', '요일', '운영', '검진시간']);
+      const highIdx = findCol(['특징', '비고', '장점', '요약', '안내', '참고']);
+
+      for (const cols of rows.slice(headerRowIdx + 1)) {
+        const hName = (cols[nameIdx] || '').trim();
+        if (
+          !hName ||
+          hName === headers[nameIdx] ||
+          /^(합계|소계|계|연번|번호|구분)$/.test(hName) ||
+          seenNames.has(hName)
+        ) {
+          continue;
+        }
+        seenNames.add(hName);
+        const rowJoined = cols.join(' ');
+        const rowPhone = rowJoined.match(/(0\d{1,2}-\d{3,4}-\d{4}|15\d{2}-\d{4}|16\d{2}-\d{4}|18\d{2}-\d{4})/)?.[0];
+        hospitals.push({
+          hospitalName: hName,
+          region: (regionIdx >= 0 ? cols[regionIdx]?.trim() : '') || '파주/일산권',
+          phone: (phoneIdx >= 0 ? cols[phoneIdx]?.trim() : '') || rowPhone || phoneMatch?.[0] || '031-940-4152',
+          basicItems:
+            (basicIdx >= 0 ? cols[basicIdx]?.trim() : '') ||
+            '종합혈액검사, 기초계측, 흉부 X-ray, 위내시경',
+          optionalItems:
+            (optIdx >= 0 ? cols[optIdx]?.trim() : '') ||
+            '수면내시경, 복부·갑상선 초음파, CT 중 선택',
+          costInfo:
+            (costIdx >= 0 ? cols[costIdx]?.trim() : '') ||
+            '공무원 협약가 30만원 (지원금 범위 내)',
+          weekendAvailable:
+            (weekIdx >= 0 ? cols[weekIdx]?.trim() : '') || '병원 예약실 확인 필요',
+          highlights:
+            (highIdx >= 0 ? cols[highIdx]?.trim() : '') ||
+            '파주시청 직원 협약 우대 검진기관',
+        });
+      }
+    };
+
+    // 1) 시트·블록별 마크다운 테이블(| ... |) 모두 파싱
+    const allLines = rawText.split('\n').map((l) => l.trim());
+    let currentMdRows: string[][] = [];
+    for (const line of allLines) {
+      if (line.startsWith('|') && line.endsWith('|')) {
+        if (/^\|[\s-:|]+\|$/.test(line)) continue;
+        currentMdRows.push(
+          line
             .split('|')
             .slice(1, -1)
-            .map((c) => c.trim());
-          const hName = cols[nameIdx] || '';
-          if (!hName) continue;
-          hospitals.push({
-            hospitalName: hName,
-            region: (regionIdx >= 0 ? cols[regionIdx] : '') || '파주/일산권',
-            phone: (phoneIdx >= 0 ? cols[phoneIdx] : '') || phoneMatch?.[0] || '031-940-4152',
-            basicItems: (basicIdx >= 0 ? cols[basicIdx] : '') || '종합혈액검사, 기초계측, 흉부 X-ray, 위내시경',
-            optionalItems: (optIdx >= 0 ? cols[optIdx] : '') || '수면내시경, 복부·갑상선 초음파, CT 중 선택',
-            costInfo: (costIdx >= 0 ? cols[costIdx] : '') || '공무원 협약가 30만원 (지원금 범위 내)',
-            weekendAvailable: (weekIdx >= 0 ? cols[weekIdx] : '') || '병원 예약실 확인 필요',
-            highlights: (highIdx >= 0 ? cols[highIdx] : '') || '파주시청 직원 협약 우대 검진기관',
-          });
-        }
+            .map((c) => c.trim())
+        );
+      } else {
+        if (currentMdRows.length >= 2) parseTableRows(currentMdRows);
+        currentMdRows = [];
       }
+    }
+    if (currentMdRows.length >= 2) parseTableRows(currentMdRows);
+
+    // 2) 엑셀·한글에서 복사해 붙여넣은 탭(\t) 구분 표 파싱
+    if (hospitals.length === 0) {
+      const tabRows = rawText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.includes('\t'))
+        .map((l) => l.split('\t').map((c) => c.trim()));
+      if (tabRows.length >= 2) parseTableRows(tabRows);
     }
 
     if (hospitals.length === 0) {

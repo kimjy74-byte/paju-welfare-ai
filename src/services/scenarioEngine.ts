@@ -1000,10 +1000,20 @@ function collectHealthHospitals(docs: WelfareDocument[]): {
 } {
   const hospitals: HealthHospitalItem[] = [];
   const titles: string[] = [];
+  const seen = new Set<string>();
+
   for (const d of docs) {
-    if (d.category === '건강검진(병원별)' && d.hospitalData?.length) {
-      hospitals.push(...d.hospitalData);
-      titles.push(d.title);
+    if (d.category !== '건강검진(병원별)') continue;
+    if (d.hospitalData?.length) {
+      let added = false;
+      for (const h of d.hospitalData) {
+        const key = h.hospitalName.trim();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        hospitals.push(h);
+        added = true;
+      }
+      if (added) titles.push(d.title);
     }
   }
   return { hospitals, titles };
@@ -1212,14 +1222,7 @@ const healthScenario: Scenario = {
     },
   ],
   finish: ({ slots, docs }) => {
-    const hospitals: HealthHospitalItem[] = [];
-    const titles: string[] = [];
-    for (const d of docs) {
-      if (d.category === '건강검진(병원별)' && d.hospitalData?.length) {
-        hospitals.push(...d.hospitalData);
-        titles.push(d.title);
-      }
-    }
+    const { hospitals, titles } = collectHealthHospitals(docs);
     if (hospitals.length === 0) return { text: GUARD };
 
     const exams = (slots.exam || '')
@@ -1322,7 +1325,7 @@ const healthScenario: Scenario = {
       };
     }
 
-    let finalPicks = tier1.slice(0, 3);
+    let finalPicks = tier1.slice(0, 5);
     let fallbackNotice = '';
 
     // 검사 항목은 있지만 요청 지역·주말 조합에 딱 맞는 병원이 0곳인 경우
@@ -1332,7 +1335,7 @@ const healthScenario: Scenario = {
         .sort((a, b) => b.totalScore - a.totalScore);
 
       if (tier2.length > 0) {
-        finalPicks = tier2.slice(0, 2);
+        finalPicks = tier2.slice(0, 3);
         fallbackNotice = `\n\n※ **안내:** 요청하신 **${regionWord || '조건'}**에 딱 맞는 병원은 없지만, **${examCondLabels.join(', ')}** 검사가 가능한 가장 가까운 대안 병원을 함께 안내해 드립니다.`;
       } else {
         return {
