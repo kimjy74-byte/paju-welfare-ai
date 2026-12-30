@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
+    "@types/leaflet": "^1.9.23",
     "firebase": "^11.3.0",
     "jszip": "^3.10.1",
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.475.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",
@@ -24,9 +26,9 @@
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
     "tailwindcss": "^4.0.6",
     "typescript": "~5.7.3",
-    "vite": "^6.1.0",
-    "@vitejs/plugin-react": "^4.3.4"
+    "vite": "^6.1.0"
   }
 }

@@ -159,6 +159,7 @@ export type RichCardType =
   | 'health_filter'
   | 'childcare'
   | 'shuttle'
+  | 'shuttle_map'
   | 'general';
 
 export interface ChatRichCard {
@@ -177,6 +178,13 @@ export interface ChatRichCard {
     notice?: string;
     contactPhone?: string;
     boardingStation?: string;
+  };
+  shuttleMap?: {
+    routes: ShuttleRoute[];
+    notice?: string;
+    contactPhone?: string;
+    defaultMode?: 'my_location' | 'destination';
+    initialQuery?: string;
   };
   general?: {
     title: string;

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Lock, Send, Sparkles, RotateCcw, Database, FileText } from 'lucide-react';
+import { Lock, Send, RotateCcw, Database, FileText } from 'lucide-react';
 import { ChatMessage, HealthFilterSelection, QuickReply, WelfareDocument } from '../types/welfare';
 import { askWelfareAssistant, getAiRuntimeConfig } from '../services/geminiService';
 import {
@@ -55,6 +55,7 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
   const activeDocs = documents.filter((d) => d.isActive);
   const aiConfig = getAiRuntimeConfig();
   const aiConnected = aiConfig.mode !== 'demo-fallback';
+  const parangiUrl = `${import.meta.env.BASE_URL}parangi.png`;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -169,8 +170,12 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-2.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#0F4C81] to-teal-600 text-white">
-              <Sparkles className="h-5 w-5" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#0F4C81]/15 bg-sky-50/70 p-0.5 shadow-xs">
+              <img
+                src={parangiUrl}
+                alt="파주시 마스코트 파랑이"
+                className="h-full w-full object-contain"
+              />
             </div>
             <div>
               <div className="flex items-center gap-1.5">
@@ -234,8 +239,12 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
             return (
               <div key={msg.id} className="animate-fade-slide-up flex flex-col items-start">
                 <div className="mb-1.5 flex items-center gap-1.5 pl-1">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-[#0F4C81] to-teal-600 text-white">
-                    <Sparkles className="h-3.5 w-3.5" />
+                  <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full border border-[#0F4C81]/15 bg-sky-50 p-0.5">
+                    <img
+                      src={parangiUrl}
+                      alt="파랑이"
+                      className="h-full w-full object-contain"
+                    />
                   </span>
                   <span className="text-xs font-bold text-slate-700">파주 복지비서</span>
                 </div>
@@ -286,8 +295,12 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
 
           {isLoading && (
             <div className="animate-fade-slide-up flex items-start gap-2.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#0F4C81] to-teal-600 text-white">
-                <Sparkles className="h-4 w-4 animate-spin" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#0F4C81]/15 bg-sky-50 p-0.5">
+                <img
+                  src={parangiUrl}
+                  alt="파랑이"
+                  className="h-full w-full animate-bounce object-contain"
+                />
               </span>
               <div className="rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-4 py-3 text-[14.5px] text-slate-600">
                 안내자료를 확인하고 있습니다...

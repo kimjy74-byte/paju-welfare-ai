@@ -39,6 +39,9 @@ import {
   HEALTH_REGION_OPTIONS,
   HEALTH_WEEKEND_OPTIONS,
 } from '../services/scenarioEngine';
+import { getShuttleStopCoords } from '../data/shuttleStopCoords';
+import { buildGoogleMapsPinUrl } from '../services/shuttleGeo';
+import { ShuttleMapFinder } from './ShuttleMapFinder';
 
 // ============================================================================
 // 1. 긴급 장례 모드 카드 (차분한 네이비 톤 + 상조 직통 전화 크게 강조 + 체크리스트)
@@ -1463,7 +1466,18 @@ const ShuttleTimelineCard: React.FC<{
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-[13px] text-slate-600">{stop.landmark}</p>
+                  <div className="mt-0.5 flex items-center justify-between gap-2">
+                    <p className="text-[13px] text-slate-600">{stop.landmark}</p>
+                    <a
+                      href={buildGoogleMapsPinUrl(stop.station, getShuttleStopCoords(stop.station))}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11.5px] font-bold text-[#0F4C81] transition hover:bg-[#0F4C81]/10"
+                    >
+                      <MapPin className="h-3 w-3 text-teal-600" />
+                      <span>구글맵</span>
+                    </a>
+                  </div>
                 </div>
               </div>
             );
@@ -1582,6 +1596,17 @@ export const RichCardRenderer: React.FC<{
         notice={richCard.shuttle.notice}
         contactPhone={richCard.shuttle.contactPhone}
         boardingStation={richCard.shuttle.boardingStation}
+      />
+    );
+  }
+  if (richCard.cardType === 'shuttle_map' && richCard.shuttleMap) {
+    return (
+      <ShuttleMapFinder
+        routes={richCard.shuttleMap.routes}
+        notice={richCard.shuttleMap.notice}
+        contactPhone={richCard.shuttleMap.contactPhone}
+        defaultMode={richCard.shuttleMap.defaultMode}
+        initialQuery={richCard.shuttleMap.initialQuery}
       />
     );
   }

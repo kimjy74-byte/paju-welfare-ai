@@ -437,6 +437,25 @@ function shuttleRoutes(docs: WelfareDocument[]): { routes: ShuttleRoute[]; doc?:
   return { routes: doc?.shuttleData?.routes ?? [], doc };
 }
 
+function buildShuttleMapCard(
+  docs: WelfareDocument[],
+  defaultMode: 'my_location' | 'destination' = 'my_location',
+  initialQuery?: string
+): ChatRichCard | undefined {
+  const { routes, doc } = shuttleRoutes(docs);
+  if (!doc?.shuttleData || routes.length === 0) return undefined;
+  return {
+    cardType: 'shuttle_map',
+    shuttleMap: {
+      routes,
+      notice: doc.shuttleData.notice,
+      contactPhone: doc.shuttleData.contactPhone,
+      defaultMode,
+      initialQuery,
+    },
+  };
+}
+
 /**
  * 입력 텍스트에서 (1) 실제 노선 정류장 정확 일치 또는 (2) 파주시 최인접 정류장을 찾음 (출근/퇴근 모두 지원)
  */
@@ -543,8 +562,8 @@ const shuttleScenario: Scenario = {
   id: 'shuttle',
   emoji: '🚌',
   label: '통근 셔틀버스',
-  keywords: ['셔틀', '통근', '버스', '통근차', '정류장', '출근길', '퇴근길'],
-  intro: '2027년 파주시청 통근버스 안내해 드릴게요.\n',
+  keywords: ['셔틀', '통근', '버스', '통근차', '정류장', '탑승장', '출근길', '퇴근길'],
+  intro: '2027년 파주시청 통근버스 안내해 드릴게요.\n아래 지도에서 **내 위치로 가까운 탑승장**을 찾거나, **가고 싶은 곳을 클릭**해 가장 가까운 노선과 구글맵 길찾기를 바로 확인해 보세요!\n\n',
   prefill: (text, docs): Record<string, string> => {
     const t = text.toLowerCase();
     const result: Record<string, string> = {};
@@ -1614,6 +1633,20 @@ export function startScenario(id: ScenarioId, docs: WelfareDocument[], text = ''
     return buildHealthFilterTurn(slots, docs, sc.intro ?? '');
   }
 
+  // 통근 셔틀버스 시나리오: 특정 정류장이 바로 매칭되지 않은 경우 인터랙티브 지도·구글맵 찾기 카드를 함께 표시
+  if (id === 'shuttle') {
+    const turn = progress(id, slots, docs, sc.intro ?? '');
+    if (turn.session && !turn.richCard) {
+      const t = text.toLowerCase();
+      const wantsDest = t.includes('가고 싶은') || t.includes('가고싶') || t.includes('목적지') || t.includes('퇴근');
+      const mapCard = buildShuttleMapCard(docs, wantsDest ? 'destination' : 'my_location');
+      if (mapCard) {
+        return { ...turn, richCard: mapCard };
+      }
+    }
+    return turn;
+  }
+
   return progress(id, slots, docs, sc.intro ?? '');
 }
 
@@ -1725,12 +1758,17 @@ export function repromptQuestion(
   }
 
   if (session.id === 'shuttle') {
-    return progress(
+    const cleanQuery = unmatchedText?.trim() || '';
+    const turn = progress(
       session.id,
       slots,
       docs,
-      `등록된 2027년 통근버스 노선 자료에 ${quoted} 정류장(위치) 정보가 없어 정확한 노선을 알 수 없습니다.\n가까운 **동·읍·면·마을·역 이름**(예: 금촌, 문산, 운정, 교하, 가람, 산내, 대화역)을 입력하시거나 아래에서 직접 선택해 주세요.\n\n`
+      cleanQuery
+        ? `등록된 2027년 통근버스 정류장 목록에 ${quoted}이(가) 직접 포함되어 있지는 않습니다.\n대신 아래 지도에서 ${quoted} 위치를 찾아 **가장 가까운 정류장과 구글맵 도보 길찾기**를 바로 확인해 보세요! (지도에서 직접 클릭하셔도 됩니다.)\n\n`
+        : `등록된 2027년 통근버스 노선 자료에서 입력하신 위치를 찾지 못했어요. 아래 지도에서 위치를 직접 클릭하시거나 가까운 동·마을·역 이름을 말씀해 주세요.\n\n`
     );
+    const mapCard = buildShuttleMapCard(docs, 'destination', cleanQuery || undefined);
+    return mapCard ? { ...turn, richCard: mapCard } : turn;
   }
 
   return progress(
