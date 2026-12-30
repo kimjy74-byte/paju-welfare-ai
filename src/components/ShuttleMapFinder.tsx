@@ -45,6 +45,10 @@ interface SelectedPoint extends GeoCoord {
   label: string;
 }
 
+function extractBusStopNo(landmark: string): string | null {
+  return landmark.match(/정류장 번호\s*(\d+)/)?.[1] || null;
+}
+
 export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
   routes,
   notice,
@@ -171,7 +175,13 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
 
     const uniqueStops = new Map<
       string,
-      { station: string; coords: GeoCoord; directions: Set<'출근' | '퇴근'>; routeNames: string[] }
+      {
+        station: string;
+        coords: GeoCoord;
+        directions: Set<'출근' | '퇴근'>;
+        stopNumbers: Set<string>;
+        routeNames: string[];
+      }
     >();
 
     for (const r of routes) {
@@ -179,10 +189,12 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
       for (const s of r.stops) {
         const coords = getShuttleStopCoords(s.station);
         if (!coords) continue;
+        const stopNo = extractBusStopNo(s.landmark);
         const key = `${coords.lat.toFixed(4)},${coords.lng.toFixed(4)}`;
         const existing = uniqueStops.get(key);
         if (existing) {
           existing.directions.add(r.direction);
+          if (stopNo) existing.stopNumbers.add(stopNo);
           if (!existing.routeNames.includes(r.routeName)) {
             existing.routeNames.push(`${r.routeName} (${s.time})`);
           }
@@ -191,6 +203,7 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
             station: s.station,
             coords,
             directions: new Set([r.direction]),
+            stopNumbers: new Set(stopNo ? [stopNo] : []),
             routeNames: [`${r.routeName} (${s.time})`],
           });
         }
@@ -199,14 +212,25 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
 
     uniqueStops.forEach((info) => {
       const isPmOnly = info.directions.size === 1 && info.directions.has('퇴근');
+      const stopNoList = Array.from(info.stopNumbers);
+      const isApt = /단지|아파트|자이|푸르지오|풍경채|데시앙|수자인|휴튼|아이파크|벽산|롯데|중흥|대방|아너스|뜨란채/.test(
+        info.station
+      );
+      const badgeLabel =
+        stopNoList.length > 0
+          ? `🚌 ${info.station} [승강장 ${stopNoList.join('/')}]`
+          : isApt && !info.station.includes('정문') && !info.station.includes('게이트')
+          ? `🏢 ${info.station} (정문 도로변)`
+          : info.station;
+
       const marker = L.circleMarker([info.coords.lat, info.coords.lng], {
-        radius: 5.5,
+        radius: stopNoList.length > 0 ? 6.5 : 5.5,
         color: '#ffffff',
         weight: 1.5,
         fillColor: isPmOnly ? '#0d9488' : '#0F4C81',
-        fillOpacity: 0.88,
+        fillOpacity: 0.9,
       });
-      marker.bindTooltip(`${info.station}`, {
+      marker.bindTooltip(badgeLabel, {
         direction: 'top',
         offset: [0, -4],
       });
@@ -216,7 +240,10 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
         setSelectedPoint({
           lat: info.coords.lat,
           lng: info.coords.lng,
-          label: `${info.station} 인근`,
+          label:
+            stopNoList.length > 0
+              ? `${info.station} (승강장 ${stopNoList[0]})`
+              : `${info.station} 인근`,
         });
       });
       marker.addTo(stopsLayer);
@@ -266,11 +293,15 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
         }
       ).addTo(overlay);
 
-      // 최근접 정류장 강조 핀
+      // 최근접 정류장 강조 핀 (승강장 번호가 있으면 함께 표시)
+      const nearestStopNo = extractBusStopNo(highlightedMatch.stop.landmark);
+      const nearestLabel = nearestStopNo
+        ? `🚌 ${highlightedMatch.stop.station} (${nearestStopNo})`
+        : `🚌 ${highlightedMatch.stop.station}`;
       const stopIcon = L.divIcon({
         className: '',
         html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">
-          <div style="background:#0d9488;color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 2px 8px rgba(13,148,136,0.45);border:2px solid #fff;">🚌 ${highlightedMatch.stop.station}</div>
+          <div style="background:#0d9488;color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 2px 8px rgba(13,148,136,0.45);border:2px solid #fff;">${nearestLabel}</div>
           <div style="width:14px;height:14px;background:#0d9488;border:3px solid #fff;border-radius:9999px;margin-top:2px;box-shadow:0 0 0 4px rgba(13,148,136,0.28);"></div>
         </div>`,
         iconSize: [0, 0],
@@ -635,8 +666,15 @@ export const ShuttleMapFinder: React.FC<ShuttleMapFinderProps> = ({
                         </div>
 
                         <div className="mt-1.5">
-                          <div className="text-[15px] font-bold text-slate-900">
-                            {m.stop.station}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[15px] font-bold text-slate-900">
+                              {m.stop.station}
+                            </span>
+                            {extractBusStopNo(m.stop.landmark) && (
+                              <span className="rounded-md bg-sky-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#0F4C81] ring-1 ring-sky-200">
+                                승강장 {extractBusStopNo(m.stop.landmark)}
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 text-[12.5px] font-medium text-slate-600">
                             {m.route.routeName}
