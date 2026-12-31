@@ -122,14 +122,6 @@ function pad(n: number): string {
 // 1. 장제(장례) 서비스
 // 규정: 장제서비스(의전·물품 전체) = 배우자·부모·자녀까지 / 조부모·외조부모 = 장제물품만 지원
 // ============================================================================
-const FUNERAL_STATUS: Opt[] = [
-  { value: 'civil', label: '재직 공무원', keywords: ['재직', '공무원', '일반직'] },
-  { value: 'councilor', label: '시의원', keywords: ['시의원', '시의회', '의원'] },
-  { value: 'police', label: '청원경찰', keywords: ['청원경찰', '청경'] },
-  { value: 'contract', label: '공무직·기간제', keywords: ['공무직', '기간제', '무기계약', '계약직'] },
-  { value: 'other', label: '그 외', keywords: [] },
-];
-
 type FuneralSupportTier = 'full' | 'goods_only' | 'none';
 
 const FUNERAL_RELATIONS: (Opt & { days?: number; supportTier: FuneralSupportTier })[] = [
@@ -196,19 +188,12 @@ const funeralScenario: Scenario = {
   emoji: '🕯️',
   label: '장례 서비스 (긴급)',
   keywords: ['장례', '장제', '돌아가셨', '돌아가신', '돌아가시', '별세', '상조', '부고', '빈소', '임종', '상을 당', '조문', '사망', '조의금', '경조휴가'],
-  intro: '갑작스러운 일로 얼마나 경황이 없으실까요. 깊은 위로의 말씀을 드립니다.\n지원 범위를 정확히 안내해 드리기 위해 두 가지만 여쭤볼게요.\n\n',
-  questions: [
-    {
-      id: 'status',
-      text: '먼저, 현재 어떤 신분이신가요?',
-      options: () => FUNERAL_STATUS,
-    },
-    {
-      id: 'deceased',
-      text: '어느 분께서 돌아가셨나요?',
-      options: () => FUNERAL_RELATIONS,
-    },
-  ],
+  questions: [],
+  prefill: (text): Record<string, string> => {
+    const t = (text || '').toLowerCase();
+    const rel = pickByText(FUNERAL_RELATIONS, t);
+    return rel ? { deceased: rel.value } : {};
+  },
   finish: ({ slots, docs }) => {
     const doc = findDoc(docs, '장례 서비스', (d) => Boolean(d.funeralData));
     const extraFuneralDocs = docs.filter((d) => d.category === '장례 서비스' && d.id !== doc?.id);
@@ -216,47 +201,15 @@ const funeralScenario: Scenario = {
     if (!doc || !f) return { text: GUARD };
 
     const rel = FUNERAL_RELATIONS.find((r) => r.value === slots.deceased);
-    const status = FUNERAL_STATUS.find((s) => s.value === slots.status);
-    const isCivil = slots.status === 'civil';
-    const tier: FuneralSupportTier = rel?.supportTier ?? 'none';
-
     const sourceTitles = [doc.title, ...extraFuneralDocs.map((d) => d.title)];
 
-    let leave: string;
-    if (isCivil && rel?.days) {
-      leave = `**경조휴가 ${rel.days}일** (주말·공휴일 제외)을 쓰실 수 있습니다. 장례 후 30일 이내에 새올시스템에 증빙(사망진단서 또는 장례확인서)을 등록해 주세요.`;
-    } else if (isCivil) {
-      leave = `해당 관계의 경조휴가 기준은 직원복지팀 \`${f.departmentPhone}\`으로 확인해 주세요.`;
-    } else {
-      leave = `**${status?.label ?? '해당 신분'}**의 경조휴가·조의금 세부 기준은 신분별 규정에 따라 다르므로 직원복지팀 \`${f.departmentPhone}\`으로 확인해 주세요.`;
-    }
-
-    // 케이스 1: 배우자·부모·자녀 -> 장제서비스 전체 지원
-    if (tier === 'full') {
+    // 사용자가 직접 조부모·외조부모상을 입력한 경우: 당직실 장제물품 수령 안내만 깔끔히 표시
+    if (rel?.supportTier === 'goods_only') {
       const text =
-        `**${rel?.label}** 상을 당하셨군요. 마음 깊이 애도를 표합니다.\n\n` +
-        `**① 장제서비스 전체 지원 대상입니다** (배우자·부모·자녀까지)\n` +
-        `장례식장을 정하기 전에 협약 상조 24시 상황실 \`${f.emergencyPhone}\`로 전화해 "파주시청 직원"이라고 말씀해 주세요. 의전팀장 출동, 장제물품(200인분), 근조기 설치까지 지원됩니다.\n\n` +
-        `**② 휴가·후속 절차**\n${leave}\n\n` +
-        `**③ 빈소가 정해지면**\n소속 부서와 직원복지팀 \`${f.departmentPhone}\`에 알려 주세요. (야간·휴일 당직실 \`031-940-4222\`)\n\n` +
-        `아래 버튼으로 바로 전화하실 수 있고, 체크리스트로 진행 상황을 확인하실 수 있습니다.`;
-
-      return {
-        text,
-        richCard: { cardType: 'funeral', funeral: f },
-        sourceTitles,
-      };
-    }
-
-    // 케이스 2: 조부모·외조부모 -> 상조 의전 카드 없이 당직실 장제물품 수령만 깔끔하게 안내
-    if (tier === 'goods_only') {
-      const text =
-        `**${rel?.label.replace(' (장제물품만 지원)', '')}** 상을 당하셨군요. 깊은 위로의 말씀을 드립니다.\n\n` +
-        `**① 지원 범위: 당직실 장제물품 수령**\n` +
-        `파주시청 장제서비스(상조 의전)는 **배우자·부모·자녀까지**이며, **조부모(외조부모) 상은 장제물품만 지원**됩니다.\n\n` +
-        `**② 물품 수령 방법**\n` +
-        `파주시청 **당직실**(\`031-940-4222\`)에서 장제물품을 직접 수령하시면 됩니다. (평일 문의: 직원복지팀 \`${f.departmentPhone}\`)\n\n` +
-        `**③ 경조휴가**\n${leave}`;
+        `갑작스러운 일로 얼마나 경황이 없으실까요. 깊은 위로의 말씀을 드립니다.\n\n` +
+        `- **지원 대상자:** 재직 공무원·시의원·청원경찰·공무직 (**배우자·부모·자녀상** 전체 지원 / **조부모·외조부모상** 장제물품만 지원)\n\n` +
+        `**조부모(외조부모) 상**은 상조 의전 서비스는 제외되며, 파주시청 **당직실(\`031-940-4222\`)**에서 **장제물품만 수령**하시면 됩니다.\n` +
+        `- **경조휴가:** 3일 (재직 공무원 기준, 주말·공휴일 제외 · 평일 문의: 직원복지팀 \`${f.departmentPhone}\`)`;
 
       return {
         text,
@@ -264,15 +217,19 @@ const funeralScenario: Scenario = {
       };
     }
 
-    // 케이스 3: 형제·자매 및 그 외 친족 -> 장제서비스 미지원
+    // 기본: 질문 단계 없이 지원 대상자 1줄 + 긴급 장례지원 안내 및 바로 전화 카드 즉시 표시
     const text =
-      `**${rel?.label ?? '가족'}** 상을 당하셨군요. 깊은 위로의 말씀을 드립니다.\n\n` +
-      `**① 장제서비스 지원 대상 안내**\n` +
-      `파주시청 장제서비스는 **배우자·부모·자녀까지** 전체 지원되며, **조부모(외조부모)는 장제물품만 지원**됩니다. 따라서 **${rel?.label ?? '해당 관계'}** 상은 장제서비스 지원 대상에 해당하지 않습니다.\n\n` +
-      `**② 경조휴가 및 문의**\n${leave}`;
+      `갑작스러운 일로 얼마나 경황이 없으실까요. 깊은 위로의 말씀을 드립니다.\n\n` +
+      `- **지원 대상자:** 재직 공무원·시의원·청원경찰·공무직 (**배우자·부모·자녀상** 전체 지원 / **조부모·외조부모상**은 당직실 \`031-940-4222\`에서 장제물품만 수령)\n\n` +
+      `**① 즉시 연락 (24시간 상조 출동)**\n` +
+      `장례식장을 정하기 전에 협약 상조 24시 상황실 \`${f.emergencyPhone}\`로 전화해 "파주시청 직원"이라고 말씀해 주세요. 의전팀장 출동, 장제물품(200인분), 근조기 설치까지 지원됩니다.\n\n` +
+      `**② 빈소 확정 후 신고 및 경조휴가**\n` +
+      `소속 부서와 직원복지팀 \`${f.departmentPhone}\`에 알려 주세요. (야간·휴일 당직실 \`031-940-4222\`) 경조휴가는 배우자·부모·자녀 **5일**, 조부모·외조부모 **3일**, 형제·자매 **1일**(공휴일 제외)이며, 장례 후 30일 이내 새올시스템에 증빙을 등록해 주세요.\n\n` +
+      `아래 버튼으로 바로 전화하실 수 있고, 체크리스트로 진행 상황을 확인하실 수 있습니다.`;
 
     return {
       text,
+      richCard: { cardType: 'funeral', funeral: f },
       sourceTitles,
     };
   },

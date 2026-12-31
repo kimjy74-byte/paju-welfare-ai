@@ -15,7 +15,8 @@ import { WelfareDocument } from '../types/welfare';
 import { INITIAL_WELFARE_DOCUMENTS } from '../data/initialWelfareData';
 
 const COLLECTION_NAME = 'welfare_knowledge';
-const LOCAL_STORAGE_KEY = 'paju_welfare_knowledge_v1';
+const LOCAL_STORAGE_KEY = 'paju_welfare_knowledge_v2';
+const LEGACY_LOCAL_STORAGE_KEY = 'paju_welfare_knowledge_v1';
 const LOCAL_CHANGE_EVENT = 'paju-welfare-local-update';
 
 export type StorageBackendMode = 'firebase' | 'demo-local';
@@ -55,8 +56,38 @@ function readLocalDocuments(): WelfareDocument[] {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(INITIAL_WELFARE_DOCUMENTS));
-      return [...INITIAL_WELFARE_DOCUMENTS];
+      // 구버전(v1)에서 관리자가 직접 추가한 비시드 문서만 보존하고, 2026 공식 31개 병원 포함 최신 시드로 초기화
+      const merged = [...INITIAL_WELFARE_DOCUMENTS];
+      try {
+        const legacyRaw = localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
+        if (legacyRaw) {
+          const legacyParsed = JSON.parse(legacyRaw);
+          if (Array.isArray(legacyParsed)) {
+            const seedIds = new Set(INITIAL_WELFARE_DOCUMENTS.map((d) => d.id));
+            const oldSamples = new Set([
+              'hospital-ilsan-nhis',
+              'hospital-ilsan-paik',
+              'hospital-dongguk-ilsan',
+              'hospital-paju-medical',
+              'hospital-kangbuk-samsung',
+            ]);
+            for (const doc of legacyParsed as WelfareDocument[]) {
+              if (
+                doc?.id &&
+                !seedIds.has(doc.id) &&
+                !oldSamples.has(doc.id) &&
+                !doc.id.startsWith('hospital-2026-')
+              ) {
+                merged.push(doc);
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore legacy parse error
+      }
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(merged));
+      return merged;
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) {
