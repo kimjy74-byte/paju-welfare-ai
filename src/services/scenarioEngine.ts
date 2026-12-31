@@ -1,6 +1,5 @@
 import {
   ChatRichCard,
-  HealthFilterSelection,
   HealthHospitalItem,
   QuickReply,
   ShuttleRoute,
@@ -195,7 +194,7 @@ const funeralScenario: Scenario = {
   id: 'funeral',
   emoji: '🕯️',
   label: '장례 서비스 (긴급)',
-  keywords: ['장례', '장제', '돌아가셨', '돌아가신', '돌아가시', '별세', '상조', '부고', '빈소', '임종', '상을 당', '조문', '사망', '조의금', '경조휴가'],
+  keywords: ['장례', '장제', '돌아가', '별세', '상조', '부고', '빈소', '임종', '상을 당', '조문', '사망', '조의금', '경조휴가'],
   intro: '갑작스러운 일로 얼마나 경황이 없으실까요. 깊은 위로의 말씀을 드립니다.\n지원 범위를 정확히 안내해 드리기 위해 두 가지만 여쭤볼게요.\n\n',
   questions: [
     {
@@ -437,25 +436,6 @@ function shuttleRoutes(docs: WelfareDocument[]): { routes: ShuttleRoute[]; doc?:
   return { routes: doc?.shuttleData?.routes ?? [], doc };
 }
 
-function buildShuttleMapCard(
-  docs: WelfareDocument[],
-  defaultMode: 'my_location' | 'destination' = 'my_location',
-  initialQuery?: string
-): ChatRichCard | undefined {
-  const { routes, doc } = shuttleRoutes(docs);
-  if (!doc?.shuttleData || routes.length === 0) return undefined;
-  return {
-    cardType: 'shuttle_map',
-    shuttleMap: {
-      routes,
-      notice: doc.shuttleData.notice,
-      contactPhone: doc.shuttleData.contactPhone,
-      defaultMode,
-      initialQuery,
-    },
-  };
-}
-
 /**
  * 입력 텍스트에서 (1) 실제 노선 정류장 정확 일치 또는 (2) 파주시 최인접 정류장을 찾음 (출근/퇴근 모두 지원)
  */
@@ -562,8 +542,8 @@ const shuttleScenario: Scenario = {
   id: 'shuttle',
   emoji: '🚌',
   label: '통근 셔틀버스',
-  keywords: ['셔틀', '통근', '버스', '통근차', '정류장', '탑승장', '출근길', '퇴근길'],
-  intro: '2027년 파주시청 통근버스 안내해 드릴게요.\n아래 지도에서 **내 위치로 가까운 탑승장**을 찾거나, **가고 싶은 곳을 클릭**해 가장 가까운 노선과 구글맵 길찾기를 바로 확인해 보세요!\n\n',
+  keywords: ['셔틀', '통근', '버스', '통근차', '정류장', '출근길', '퇴근길'],
+  intro: '2027년 파주시청 통근버스 안내해 드릴게요.\n',
   prefill: (text, docs): Record<string, string> => {
     const t = text.toLowerCase();
     const result: Record<string, string> = {};
@@ -767,7 +747,13 @@ const FREE_EXAM_SYNONYMS: { triggers: string[]; label: string; proposalTerms: st
   { triggers: ['유전자', '암유전자'], label: '유전자 검사', proposalTerms: ['유전자'] },
   { triggers: ['자궁경부암', '자궁암', '자궁', '난소', '부인과'], label: '자궁·부인과', proposalTerms: ['자궁', '난소', '부인과'] },
   { triggers: ['췌장암', '췌장'], label: '췌장', proposalTerms: ['췌장'] },
-  { triggers: ['피부암', '피부과', '아토피', '알레르기'], label: '피부·알레르기', proposalTerms: ['피부', '알레르기', '아토피'] },
+  { triggers: ['피부암', '피부과', '아토피', '알레르기', '알러지', 'mast'], label: '알레르기·피부 질환', proposalTerms: ['알레르기', '알러지', 'mast', '피부', '아토피'] },
+  { triggers: ['탈모', '머리빠짐', '모발'], label: '탈모 검사 (탈모리스크스크린)', proposalTerms: ['탈모'] },
+  { triggers: ['거북목', '체형분석', '자세교정', '체형'], label: '3D 체형분석·거북목', proposalTerms: ['체형분석', '거북목'] },
+  { triggers: ['에스테틱', '보톡스', '레이저', '피부관리'], label: '에스테틱·피부 시술', proposalTerms: ['에스테틱', '보톡스'] },
+  { triggers: ['무관장', '관장약', '당일대장', '당일 대장'], label: '무관장 당일 대장내시경', proposalTerms: ['무관장'] },
+  { triggers: ['위고비', '마운자로', '비만치료', '비만약', '다이어트약'], label: '비만치료제(위고비·마운자로)', proposalTerms: ['위고비', '마운자로'] },
+  { triggers: ['폐렴접종', '폐렴예방', '박스뉴반스'], label: '폐렴 예방접종(박스뉴반스)', proposalTerms: ['폐렴접종', '박스뉴반스'] },
   { triggers: ['치과', '구강', '잇몸', '치아'], label: '치과·구강', proposalTerms: ['치과', '구강'] },
   { triggers: ['수면다원', '코골이', '수면무호흡'], label: '수면다원검사', proposalTerms: ['수면다원', '무호흡'] },
   { triggers: ['통풍', '요산'], label: '통풍', proposalTerms: ['통풍', '요산'] },
@@ -805,7 +791,8 @@ function findDiseaseGuidanceInUploadedDocs(
   }
 
   for (const doc of docs) {
-    // 병원별 기본 카드 문서가 아닌 업로드 질병 가이드/참고 문서(또는 건강검진 추가 문서) 모두 검색
+    // 병원별 제안서 자체는 제외하고, 관리자가 별도로 업로드한 질병명·검사 매핑 참고 문서만 스캔
+    if (doc.category === '건강검진(병원별)' && doc.hospitalData?.length) continue;
     const lines = doc.summaryMarkdown.split('\n').map((l) => l.trim()).filter(Boolean);
     let docHit = false;
 
@@ -872,8 +859,8 @@ function extractCustomExamFromText(rawText: string): { label: string; terms: str
   // 2) 사전에 없는 임의의 질환/신체부위명에서 한국어 서술어·증상 어미·조사 깔끔하게 제거
   const cleaned = t
     .replace(/[?!.,()~]/g, ' ')
-    // 명사에 바로 붙은 증상 서술어 제거 ("무릎아파" -> "무릎", 단 "아파트"는 제외)
-    .replace(/(아파요|아파(?!트)|아픈데|아픈|아픔|시려요|시려|시린|저려요|저려|저린|쑤셔요|쑤셔|쑤신|결려요|결려|결린|불편해요|불편해|불편한|안좋아요|안좋아|잘하는|잘보는|봐주는|해주는|찍어주는|검사해주는)/g, ' ')
+    // 명사에 바로 붙은 증상 서술어 제거 ("무릎아파" -> "무릎", "손목시려요" -> "손목")
+    .replace(/(아파요|아파|아픈데|아픈|아픔|시려요|시려|시린|저려요|저려|저린|쑤셔요|쑤셔|쑤신|결려요|결려|결린|불편해요|불편해|불편한|안좋아요|안좋아|잘하는|잘보는|봐주는|해주는|찍어주는|검사해주는)/g, ' ')
     .trim();
 
   const tokens = cleaned
@@ -904,15 +891,15 @@ function extractCustomExamFromText(rawText: string): { label: string; terms: str
 function matchesHospitalRegion(h: HealthHospitalItem, regionKey: string): boolean {
   if (!regionKey || regionKey === 'any') return true;
   const r = h.region.toLowerCase();
-  if (regionKey === 'paju') return r.includes('파주') || r.includes('금촌') || r.includes('문산');
-  if (regionKey === 'ilsan') return r.includes('일산') || r.includes('고양') || r.includes('대화') || r.includes('백석') || r.includes('화정');
-  if (regionKey === 'seoul') return r.includes('서울') || r.includes('시청역') || r.includes('강남');
+  if (regionKey === 'paju') return r.includes('파주') || r.includes('금촌') || r.includes('문산') || r.includes('운정') || r.includes('금릉');
+  if (regionKey === 'ilsan') return r.includes('일산') || r.includes('고양') || r.includes('대화') || r.includes('백석') || r.includes('화정') || r.includes('마두') || r.includes('중산') || r.includes('김포') || r.includes('의정부');
+  if (regionKey === 'seoul') return r.includes('서울') || r.includes('시청역') || r.includes('강남') || r.includes('종로') || r.includes('마포') || r.includes('중구') || r.includes('금천') || r.includes('강서') || r.includes('영등포') || r.includes('여의도');
   return true;
 }
 
 function hospitalSupportsSaturday(h: HealthHospitalItem): boolean {
   const w = h.weekendAvailable;
-  return (w.includes('토요일') || w.includes('주말 가능')) && !w.includes('불가') && !w.includes('미운영');
+  return (w.includes('토요일') || w.includes('주말 가능') || w.includes('일요검진')) && !w.includes('불가') && !w.includes('미운영');
 }
 
 function evaluateCustomExam(
@@ -921,9 +908,14 @@ function evaluateCustomExam(
   customTerms: string[]
 ): { score: number; matched: boolean; reason?: string; caveat?: string } {
   const proposalText = `${h.basicItems} ${h.optionalItems} ${h.costInfo} ${h.highlights}`.toLowerCase();
-  const hitTerm = customTerms.find((term) => proposalText.includes(term.toLowerCase()));
-  if (hitTerm) {
-    return { score: 10, matched: true, reason: `${customLabel} 항목 확인됨` };
+  const highlightsLower = h.highlights.toLowerCase();
+  const hits = customTerms.filter((term) => proposalText.includes(term.toLowerCase()));
+  if (hits.length > 0) {
+    // 첫 번째 핵심 키워드(예: '무릎', '치매', 'pet-ct') 직접 일치 및 highlights 특화 언급 시 가산점
+    const primaryHit = proposalText.includes(customTerms[0].toLowerCase()) ? 4 : 0;
+    const highlightHit = hits.some((term) => highlightsLower.includes(term.toLowerCase())) ? 3 : 0;
+    const score = 10 + primaryHit + highlightHit + Math.min(hits.length, 3);
+    return { score, matched: true, reason: `${customLabel} 항목 확인됨` };
   }
   return { score: 0, matched: false, caveat: `제안서에 ${customLabel} 항목 없음` };
 }
@@ -992,256 +984,73 @@ function evaluateHospitalExam(
   return { score: 0, matched: true };
 }
 
-export const HEALTH_REGION_OPTIONS: Opt[] = [
-  { value: 'paju', label: '파주', keywords: ['파주', '금촌', '가까운'] },
-  { value: 'ilsan', label: '일산', keywords: ['일산', '대화', '백석', '식사동', '화정'] },
-  { value: 'seoul', label: '서울', keywords: ['서울', '시청역'] },
-  { value: 'any', label: '지역 상관없어요', keywords: ['지역 상관없', '어디든', '아무데나', '전체 지역'] },
-];
-
-export const HEALTH_EXAM_OPTIONS: Opt[] = [
-  { value: 'endo,ultra', label: '위·대장 수면내시경 + 초음파', keywords: ['내시경이랑 초음파', '수면내시경 + 초음파'] },
-  { value: 'endo', label: '위·대장 수면내시경', keywords: ['내시경', '대장', '수면'] },
-  { value: 'mri', label: '뇌 MRI·MRA 정밀', keywords: ['mri', 'mra', '뇌'] },
-  { value: 'heart', label: '심장 정밀검사', keywords: ['심장', '심혈관', '관상동맥'] },
-  { value: 'cost', label: '본인부담 0원 (가성비)', keywords: ['0원', '무료', '가성비', '비용'] },
-  { value: 'none', label: '기본 종합검진', keywords: ['기본', '종합검진'] },
-];
-
-export const HEALTH_WEEKEND_OPTIONS: Opt[] = [
-  { value: 'sat', label: '네, 토요일에 받아야 해요', keywords: ['토요일', '주말'] },
-  { value: 'weekday', label: '평일도 괜찮아요', keywords: ['평일'] },
-];
-
-function collectHealthHospitals(docs: WelfareDocument[]): {
-  hospitals: HealthHospitalItem[];
-  titles: string[];
-} {
-  const hospitals: HealthHospitalItem[] = [];
-  const titles: string[] = [];
-  const seen = new Set<string>();
-
-  for (const d of docs) {
-    if (d.category !== '건강검진(병원별)') continue;
-    if (d.hospitalData?.length) {
-      let added = false;
-      for (const h of d.hospitalData) {
-        const key = h.hospitalName.trim();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        hospitals.push(h);
-        added = true;
-      }
-      if (added) titles.push(d.title);
-    }
-  }
-  return { hospitals, titles };
-}
-
-function isHealthCompareIntent(rawText: string): boolean {
-  const t = rawText.toLowerCase().trim();
-  if (!t) return false;
-  const hasHospitalContext =
-    t.includes('병원') || t.includes('검진') || t.includes('협약') || t.includes('센터');
-  const hasCompareCue =
-    t.includes('비교') ||
-    t.includes('장점') ||
-    t.includes('장단점') ||
-    t.includes('차이') ||
-    t.includes('한눈에') ||
-    t.includes('다 보여') ||
-    t.includes('전체 병원') ||
-    t.includes('목록') ||
-    (t.includes('많아서') && (t.includes('어느') || t.includes('알기')));
-  return hasHospitalContext && hasCompareCue;
-}
-
-function parseHealthSlotsFromText(rawText: string): Record<string, string> {
-  const t = (rawText || '').toLowerCase().trim();
-  const res: Record<string, string> = {};
-  if (!t) return res;
-
-  if (isHealthCompareIntent(rawText)) {
-    res.compareAll = '1';
-  }
-
-  const regionOpt = pickByText(HEALTH_REGION_OPTIONS, rawText);
-  if (regionOpt) res.region = regionOpt.value;
-
-  const weekendOpt = pickByText(HEALTH_WEEKEND_OPTIONS, rawText);
-  if (weekendOpt) res.weekend = weekendOpt.value;
-
-  const hit = Object.keys(EXAM_KW).filter((k) => EXAM_KW[k].some((kw) => t.includes(kw)));
-  const custom = extractCustomExamFromText(rawText);
-  if (hit.length > 0) {
-    if (hit.includes('endo') && hit.includes('ultra')) {
-      res.exam = 'endo,ultra';
-    } else {
-      res.exam = hit.join(',');
-    }
-  }
-  if (custom) {
-    res.customExamLabel = custom.label;
-    res.customExamTerms = custom.terms.join('|');
-    res.customExamInput = custom.label.split(' (')[0];
-    if (!res.exam) res.exam = 'custom';
-  }
-
-  return res;
-}
-
-const HEALTH_COMPARE_REPLY: QuickReply = {
-  label: '📊 전체 병원 한눈에 비교',
-  value: 'all',
-  kind: 'health_compare_all',
-};
-
-function buildHealthFilterTurn(
-  slots: Record<string, string>,
-  docs: WelfareDocument[],
-  prefix = ''
-): TurnResult {
-  const { hospitals } = collectHealthHospitals(docs);
-  if (hospitals.length === 0) {
-    return { session: null, text: GUARD, quickReplies: [HOME_REPLY] };
-  }
-  const hasPrefill = Boolean(slots.region || slots.exam || slots.customExamLabel || slots.weekend);
-  const guideText = hasPrefill
-    ? '말씀하신 조건을 미리 담아두었어요. 아래에서 나머지 항목까지 **한 번에 클릭**해서 바로 추천받아 보세요!'
-    : '아래에서 **지역 · 희망 검사 · 토요일 여부** 3가지를 한 번에 선택하시면 딱 맞는 협약병원을 바로 찾아드려요.\n병원별 장점을 먼저 훑어보고 싶으시면 **전체 병원 한눈에 비교**를 눌러 보세요!';
-
-  return {
-    session: { id: 'health', slots, pending: 'health_all' },
-    text: `${prefix}${guideText}`,
-    richCard: {
-      cardType: 'health_filter',
-      healthFilter: {
-        initialRegion: slots.region,
-        initialExam: slots.exam && slots.exam !== 'custom' ? slots.exam : undefined,
-        initialCustomExamText: slots.customExamInput || slots.customExamLabel || undefined,
-        initialWeekend: slots.weekend,
-        totalHospitalCount: hospitals.length,
-      },
-    },
-    quickReplies: [HEALTH_COMPARE_REPLY, HOME_REPLY],
-  };
-}
-
-export function buildAllHospitalsCompareTurn(docs: WelfareDocument[]): TurnResult {
-  const { hospitals, titles } = collectHealthHospitals(docs);
-  if (hospitals.length === 0) {
-    return { session: null, text: GUARD, quickReplies: [HOME_REPLY] };
-  }
-  return {
-    session: null,
-    text:
-      `등록된 파주시청 협약 검진병원 **전체 ${hospitals.length}곳**의 핵심 장점을 한눈에 비교하실 수 있도록 정리했습니다.\n\n` +
-      `- 상단 **장점·지역 필터**로 원하는 조건의 병원만 빠르게 추려보세요.\n` +
-      `- 궁금한 병원 **2~3곳을 체크**하시면 아래에 **나란히 비교표**가 바로 열립니다.`,
-    richCard: {
-      cardType: 'health_checkup',
-      hospitals,
-      healthComparisonMeta: {
-        title: `전체 협약병원 장점 한눈에 비교 (${hospitals.length}곳)`,
-        isCompareAll: true,
-        defaultView: 'table',
-      },
-    },
-    sourceTitles: titles,
-    quickReplies: [
-      { label: '🎯 내 조건으로 맞춤 추천', value: 'health', kind: 'start' },
-      HOME_REPLY,
-    ],
-  };
-}
-
-export function submitHealthFilter(
-  selection: HealthFilterSelection,
-  docs: WelfareDocument[]
-): { userSummary: string; turn: TurnResult } {
-  const region = selection.region || 'any';
-  const weekend = selection.weekend || 'weekday';
-  const customRaw = (selection.customExamText || '').trim();
-
-  const slots: Record<string, string> = {
-    region,
-    weekend,
-  };
-
-  let examSummaryLabel = '기본 종합검진';
-  if (customRaw) {
-    const presetMatched = pickByText(HEALTH_EXAM_OPTIONS, customRaw);
-    if (presetMatched) {
-      slots.exam = presetMatched.value;
-      examSummaryLabel = presetMatched.label;
-    } else {
-      const custom = extractCustomExamFromText(customRaw);
-      slots.exam = 'custom';
-      slots.customExamLabel = custom?.label || customRaw;
-      slots.customExamTerms = (custom?.terms || [customRaw]).join('|');
-      examSummaryLabel = customRaw;
-    }
-  } else {
-    slots.exam = selection.exam || 'none';
-    const foundExam = HEALTH_EXAM_OPTIONS.find((o) => o.value === slots.exam);
-    examSummaryLabel = foundExam?.label ?? '기본 종합검진';
-  }
-
-  const regionLabel =
-    HEALTH_REGION_OPTIONS.find((o) => o.value === region)?.label ?? '지역 상관없어요';
-  const weekendLabel =
-    HEALTH_WEEKEND_OPTIONS.find((o) => o.value === weekend)?.label ?? '평일도 괜찮아요';
-
-  const userSummary = `${regionLabel} · ${examSummaryLabel} · ${weekendLabel}`;
-  const res = healthScenario.finish({ slots, docs });
-
-  return {
-    userSummary,
-    turn: {
-      session: null,
-      ...res,
-      quickReplies: [
-        { label: '🔁 다른 조건으로 다시', value: 'health', kind: 'start' },
-        HEALTH_COMPARE_REPLY,
-        HOME_REPLY,
-      ],
-    },
-  };
-}
-
 const healthScenario: Scenario = {
   id: 'health',
   emoji: '🏥',
   label: '건강검진 병원 추천',
   keywords: [
-    '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet-ct', 'petct',
+    '검진', '건강검진', '협약병원', '내시경', '초음파', 'mri', 'mra', 'pet',
     '유방암', '폐질환', '폐암', '폐렴', '천식', '갑상선', '전립선', '척추', '디스크', '골밀도', '골다공증',
     '심장', '협심증', '심근경색', '부정맥', '고혈압', '고지혈증', '뇌졸중', '뇌경색',
     '위염', '식도염', '지방간', '간염', '담석', '안과', '녹내장', '백내장', '경동맥',
-    '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장', '자궁', '신장병', '신장질환', '신장기능',
-    '검사해주는', '병원 추천', '병원 비교', '장점 비교', '어느 병원',
+    '치매', '관절염', '무릎', '어깨', '통풍', '당뇨', '췌장', '자궁', '신장',
+    '검사해주는', '병원 추천', '아파',
   ],
   intro: '조건에 딱 맞는 협약 검진병원을 찾아드릴게요.\n',
-  prefill: (text): Record<string, string> => parseHealthSlotsFromText(text),
+  prefill: (text): Record<string, string> => {
+    const t = text.toLowerCase();
+    const res: Record<string, string> = {};
+    const hit = Object.keys(EXAM_KW).filter((k) => EXAM_KW[k].some((kw) => t.includes(kw)));
+    const custom = extractCustomExamFromText(text);
+    if (hit.length > 0) res.exam = hit.join(',');
+    if (custom) {
+      res.customExamLabel = custom.label;
+      res.customExamTerms = custom.terms.join('|');
+      if (!res.exam) res.exam = 'custom';
+    }
+    return res;
+  },
   questions: [
     {
       id: 'region',
       text: '어느 지역 병원이 편하세요?',
-      options: () => HEALTH_REGION_OPTIONS,
+      options: () => [
+        { value: 'paju', label: '파주', keywords: ['파주', '금촌', '가까운'] },
+        { value: 'ilsan', label: '일산', keywords: ['일산', '대화', '백석', '식사동', '화정'] },
+        { value: 'seoul', label: '서울', keywords: ['서울', '시청역'] },
+        { value: 'any', label: '지역 상관없어요', keywords: ['상관없', '아무', '전체'] },
+      ],
     },
     {
       id: 'exam',
       text: '어떤 검사나 질환 위주로 찾으시나요? 아래에서 고르시거나 **유방암, 폐질환, 갑상선, 척추CT**처럼 원하시는 조건을 자유롭게 입력해 주세요!',
-      options: () => HEALTH_EXAM_OPTIONS,
+      options: () => [
+        { value: 'endo,ultra', label: '위·대장 수면내시경 + 초음파', keywords: ['내시경이랑 초음파', '수면내시경 + 초음파'] },
+        { value: 'endo', label: '위·대장 수면내시경', keywords: ['내시경', '대장', '수면'] },
+        { value: 'mri', label: '뇌 MRI·MRA 정밀', keywords: ['mri', 'mra', '뇌'] },
+        { value: 'heart', label: '심장 정밀검사', keywords: ['심장', '심혈관', '관상동맥'] },
+        { value: 'cost', label: '본인부담 0원 (가성비)', keywords: ['0원', '무료', '가성비', '비용'] },
+        { value: 'none', label: '기본 종합검진', keywords: ['기본', '종합', '없어', '상관'] },
+      ],
     },
     {
       id: 'weekend',
       text: '토요일 검진이 꼭 필요하신가요?',
-      options: () => HEALTH_WEEKEND_OPTIONS,
+      options: () => [
+        { value: 'sat', label: '네, 토요일에 받아야 해요', keywords: ['토요일', '주말'] },
+        { value: 'weekday', label: '평일도 괜찮아요', keywords: ['평일', '상관'] },
+      ],
     },
   ],
   finish: ({ slots, docs }) => {
-    const { hospitals, titles } = collectHealthHospitals(docs);
+    const hospitals: HealthHospitalItem[] = [];
+    const titles: string[] = [];
+    for (const d of docs) {
+      if (d.category === '건강검진(병원별)' && d.hospitalData?.length) {
+        hospitals.push(...d.hospitalData);
+        titles.push(d.title);
+      }
+    }
     if (hospitals.length === 0) return { text: GUARD };
 
     const exams = (slots.exam || '')
@@ -1344,7 +1153,7 @@ const healthScenario: Scenario = {
       };
     }
 
-    let finalPicks = tier1.slice(0, 5);
+    let finalPicks = tier1.slice(0, 3);
     let fallbackNotice = '';
 
     // 검사 항목은 있지만 요청 지역·주말 조합에 딱 맞는 병원이 0곳인 경우
@@ -1354,7 +1163,7 @@ const healthScenario: Scenario = {
         .sort((a, b) => b.totalScore - a.totalScore);
 
       if (tier2.length > 0) {
-        finalPicks = tier2.slice(0, 3);
+        finalPicks = tier2.slice(0, 2);
         fallbackNotice = `\n\n※ **안내:** 요청하신 **${regionWord || '조건'}**에 딱 맞는 병원은 없지만, **${examCondLabels.join(', ')}** 검사가 가능한 가장 가까운 대안 병원을 함께 안내해 드립니다.`;
       } else {
         return {
@@ -1379,15 +1188,7 @@ const healthScenario: Scenario = {
 
     return {
       text: `**[${cond}]** 기준으로 ${countLabel}\n\n${lines.join('\n\n')}${fallbackNotice}\n\n예약하실 때 **"파주시청 직원 협약 검진"**이라고 말씀해 주세요.`,
-      richCard: {
-        cardType: 'health_checkup',
-        hospitals: finalPicks.map((x) => x.h),
-        healthComparisonMeta: {
-          title: `맞춤 추천 협약병원 비교 (${finalPicks.length}곳)`,
-          isCompareAll: false,
-          defaultView: finalPicks.length >= 2 ? 'table' : 'cards',
-        },
-      },
+      richCard: { cardType: 'health_checkup', hospitals: finalPicks.map((x) => x.h) },
       sourceTitles: titles,
     };
   },
@@ -1529,35 +1330,7 @@ export function isGreetingOrHome(text: string): boolean {
   return /^(안녕|하이|hi|hello|도움|도와|처음|메뉴|홈|시작)/i.test(text.trim());
 }
 
-const EXPLICIT_SWITCH_KEYWORDS: Record<ScenarioId, string[]> = {
-  funeral: ['장례', '장제', '상조', '부고', '빈소', '경조휴가'],
-  shuttle: ['셔틀', '통근버스', '통근 버스', '셔틀버스'],
-  health: ['건강검진', '협약병원', '검진병원', '병원 추천', '병원 비교'],
-  childcare: ['출산', '육아', '모성보호', '어린이집', '육아휴직', '육아시간'],
-  flu: ['독감', '예방접종', '인플루엔자'],
-  resort: ['휴양시설', '콘도', '리조트'],
-};
-
-/**
- * 이미 특정 복지 시나리오를 진행 중일 때는 사용자가 다른 서비스명을 명시적으로 말한 경우에만 전환
- */
-export function detectExplicitScenarioSwitch(
-  text: string,
-  currentId: ScenarioId
-): ScenarioId | null {
-  const t = text.toLowerCase();
-  if (currentId !== 'health' && isHealthCompareIntent(text)) return 'health';
-  for (const id of DETECT_PRIORITY) {
-    if (id === currentId) continue;
-    if (EXPLICIT_SWITCH_KEYWORDS[id].some((kw) => t.includes(kw))) {
-      return id;
-    }
-  }
-  return null;
-}
-
 export function detectScenario(text: string): ScenarioId | null {
-  if (isHealthCompareIntent(text)) return 'health';
   const t = text.toLowerCase();
   let best: { id: ScenarioId; score: number } | null = null;
   for (const id of DETECT_PRIORITY) {
@@ -1612,41 +1385,6 @@ export function startScenario(id: ScenarioId, docs: WelfareDocument[], text = ''
     _text: text,
     ...(sc.prefill ? sc.prefill(text, docs) : {}),
   };
-
-  // 건강검진 시나리오: 비교 요청이면 전체 비교표 즉시 표시, 3조건이 모두 채워졌으면 바로 추천, 아니면 1단계 통합 선택 카드 제공
-  if (id === 'health') {
-    if (slots.compareAll === '1') {
-      return buildAllHospitalsCompareTurn(docs);
-    }
-    if (slots.region && slots.exam && slots.weekend) {
-      const res = sc.finish({ slots, docs });
-      return {
-        session: null,
-        ...res,
-        quickReplies: [
-          { label: '🔁 다른 조건으로 다시', value: 'health', kind: 'start' },
-          HEALTH_COMPARE_REPLY,
-          HOME_REPLY,
-        ],
-      };
-    }
-    return buildHealthFilterTurn(slots, docs, sc.intro ?? '');
-  }
-
-  // 통근 셔틀버스 시나리오: 특정 정류장이 바로 매칭되지 않은 경우 인터랙티브 지도·구글맵 찾기 카드를 함께 표시
-  if (id === 'shuttle') {
-    const turn = progress(id, slots, docs, sc.intro ?? '');
-    if (turn.session && !turn.richCard) {
-      const t = text.toLowerCase();
-      const wantsDest = t.includes('가고 싶은') || t.includes('가고싶') || t.includes('목적지') || t.includes('퇴근');
-      const mapCard = buildShuttleMapCard(docs, wantsDest ? 'destination' : 'my_location');
-      if (mapCard) {
-        return { ...turn, richCard: mapCard };
-      }
-    }
-    return turn;
-  }
-
   return progress(id, slots, docs, sc.intro ?? '');
 }
 
@@ -1656,46 +1394,9 @@ export function answerQuestion(
   docs: WelfareDocument[]
 ): TurnResult | null {
   const sc = SCENARIOS[session.id];
-  const slots = { ...session.slots };
-
-  // 건강검진 1단계 통합 선택 대기 중 채팅창에 직접 입력한 경우 처리
-  if (session.id === 'health' && session.pending === 'health_all') {
-    if (!input.text) return null;
-    const otherIntent = detectScenario(input.text);
-    if (otherIntent && otherIntent !== 'health') return null;
-
-    if (isHealthCompareIntent(input.text)) {
-      return buildAllHospitalsCompareTurn(docs);
-    }
-
-    const parsed = parseHealthSlotsFromText(input.text);
-    const hasParsedHealth = Boolean(
-      parsed.region || parsed.exam || parsed.customExamLabel || parsed.weekend
-    );
-    if (!hasParsedHealth) return null;
-
-    const merged: Record<string, string> = {
-      ...slots,
-      ...parsed,
-    };
-    if (!merged.region) merged.region = 'any';
-    if (!merged.weekend) merged.weekend = 'weekday';
-    if (!merged.exam) merged.exam = 'none';
-
-    const res = sc.finish({ slots: merged, docs });
-    return {
-      session: null,
-      ...res,
-      quickReplies: [
-        { label: '🔁 다른 조건으로 다시', value: 'health', kind: 'start' },
-        HEALTH_COMPARE_REPLY,
-        HOME_REPLY,
-      ],
-    };
-  }
-
   const q = sc.questions.find((x) => x.id === session.pending);
   if (!q) return null;
+  const slots = { ...session.slots };
 
   // 셔틀 시나리오에서 자유 텍스트로 출발 동네/역/목적지를 말한 경우 최인접 정류장으로 즉시 연결!
   if (session.id === 'shuttle' && input.text && !input.value) {
@@ -1741,40 +1442,12 @@ export function answerQuestion(
   return progress(session.id, slots, docs);
 }
 
-export function repromptQuestion(
-  session: ScenarioSession,
-  docs: WelfareDocument[],
-  unmatchedText?: string
-): TurnResult {
+export function repromptQuestion(session: ScenarioSession, docs: WelfareDocument[]): TurnResult {
   const slots = { ...session.slots };
-  const quoted = unmatchedText?.trim() ? `**'${unmatchedText.trim()}'**` : '입력하신 내용';
-
-  if (session.id === 'health' && session.pending === 'health_all') {
-    return buildHealthFilterTurn(
-      slots,
-      docs,
-      `${quoted}은(는) 현재 건강검진 안내에서 확인할 수 없어요.\n아래 카드에서 조건을 직접 클릭하시거나, 다른 복지 분야를 원하시면 [🏠 처음으로]를 눌러 주세요.\n\n`
-    );
-  }
-
-  if (session.id === 'shuttle') {
-    const cleanQuery = unmatchedText?.trim() || '';
-    const turn = progress(
-      session.id,
-      slots,
-      docs,
-      cleanQuery
-        ? `등록된 2027년 통근버스 정류장 목록에 ${quoted}이(가) 직접 포함되어 있지는 않습니다.\n대신 아래 지도에서 ${quoted} 위치를 찾아 **가장 가까운 정류장과 구글맵 도보 길찾기**를 바로 확인해 보세요! (지도에서 직접 클릭하셔도 됩니다.)\n\n`
-        : `등록된 2027년 통근버스 노선 자료에서 입력하신 위치를 찾지 못했어요. 아래 지도에서 위치를 직접 클릭하시거나 가까운 동·마을·역 이름을 말씀해 주세요.\n\n`
-    );
-    const mapCard = buildShuttleMapCard(docs, 'destination', cleanQuery || undefined);
-    return mapCard ? { ...turn, richCard: mapCard } : turn;
-  }
-
   return progress(
     session.id,
     slots,
     docs,
-    `${quoted}은(는) 현재 진행 중인 **${SCENARIOS[session.id].label}** 안내 자료에서 확인할 수 없습니다. 아래 선택지 중에서 골라 주시거나 [🏠 처음으로]를 눌러 주세요.\n\n`
+    '죄송해요, 입력하신 위치를 찾지 못했어요. 아래에서 가장 가까운 항목을 골라 주시거나 동네 이름을 다시 말씀해 주세요.\n\n'
   );
 }

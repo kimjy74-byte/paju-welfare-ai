@@ -63,16 +63,24 @@ function readLocalDocuments(): WelfareDocument[] {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(INITIAL_WELFARE_DOCUMENTS));
       return [...INITIAL_WELFARE_DOCUMENTS];
     }
-    // 기본 시드 문서(장례·통근버스)가 구버전 그대로이면 최신 공식 데이터로 자동 동기화
+    // 기본 시드 문서(장례·통근버스·건강검진 11개 병원)가 구버전이면 최신 공식 데이터로 자동 동기화
     const updatedFuneralSeed = INITIAL_WELFARE_DOCUMENTS.find((d) => d.id === 'funeral-paju-main');
     const updatedShuttleSeed = INITIAL_WELFARE_DOCUMENTS.find((d) => d.id === 'shuttle-paju-2026');
+    const newHospitalSeeds = INITIAL_WELFARE_DOCUMENTS.filter((d) => d.id.startsWith('hospital-2026-'));
+    const OLD_SAMPLE_HOSPITAL_IDS = new Set([
+      'hospital-ilsan-nhis',
+      'hospital-ilsan-paik',
+      'hospital-dongguk-ilsan',
+      'hospital-paju-medical',
+      'hospital-kangbuk-samsung',
+    ]);
+
     let migrated = false;
-    const next = parsed.map((d: WelfareDocument) => {
+    let next = parsed.map((d: WelfareDocument) => {
       if (
         updatedFuneralSeed &&
         d.id === 'funeral-paju-main' &&
-        d.updatedAt === '2026-12-01T09:00:00.000Z' &&
-        !d.summaryMarkdown.includes('장제물품만 지원')
+        !d.summaryMarkdown.includes('당직실(031-940-4222)')
       ) {
         migrated = true;
         return updatedFuneralSeed;
@@ -87,6 +95,38 @@ function readLocalDocuments(): WelfareDocument[] {
       }
       return d;
     });
+
+    // 구버전 5개 샘플 병원 또는 구버전 2026 병원 목록이 남아있으면 최신 31개 공식 협약병원으로 중복 없이 자동 동기화
+    const newHospitalIds = new Set(newHospitalSeeds.map((nh) => nh.id));
+    const currentSeedHospitals = next.filter((d: WelfareDocument) => d.id.startsWith('hospital-2026-'));
+    const hasOldSampleHospitals = next.some((d: WelfareDocument) => OLD_SAMPLE_HOSPITAL_IDS.has(d.id));
+    const needsHospitalSync =
+      hasOldSampleHospitals ||
+      currentSeedHospitals.length !== newHospitalSeeds.length ||
+      newHospitalSeeds.some((nh) => {
+        const existing = currentSeedHospitals.find((c: WelfareDocument) => c.id === nh.id);
+        return !existing || existing.updatedAt !== nh.updatedAt;
+      }) ||
+      currentSeedHospitals.some((c: WelfareDocument) => !newHospitalIds.has(c.id));
+
+    if (needsHospitalSync) {
+      // 관리자 직접 업로드 문서는 보존하고, 기본/이전 협약병원 시드만 최신 31개소로 깔끔히 교체
+      const nonSeedDocs = next.filter(
+        (d: WelfareDocument) => !OLD_SAMPLE_HOSPITAL_IDS.has(d.id) && !d.id.startsWith('hospital-2026-')
+      );
+      const funeralIdx = nonSeedDocs.findIndex((d: WelfareDocument) => d.id === 'funeral-paju-main');
+      if (funeralIdx >= 0) {
+        next = [
+          ...nonSeedDocs.slice(0, funeralIdx + 1),
+          ...newHospitalSeeds,
+          ...nonSeedDocs.slice(funeralIdx + 1),
+        ];
+      } else {
+        next = [...newHospitalSeeds, ...nonSeedDocs];
+      }
+      migrated = true;
+    }
+
     if (migrated) {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
       return next;
