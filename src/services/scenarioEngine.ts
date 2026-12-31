@@ -1489,7 +1489,7 @@ const insuranceScenario: Scenario = {
   finish: ({ slots, docs }) => {
     const doc = findDoc(docs, '직원 단체보험', () => true);
     const card: ChatRichCard | undefined = doc?.generalData
-      ? { cardType: 'general', general: doc.generalData }
+      ? { cardType: 'general', general: { title: doc.title, category: doc.category, data: doc.generalData } }
       : undefined;
     const sourceTitles = doc ? [doc.title] : [];
     const topic = slots.topic || 'all';
