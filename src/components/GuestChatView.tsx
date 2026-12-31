@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Lock, Send, RotateCcw, Database, FileText } from 'lucide-react';
+import { Lock, Send, RotateCcw, Database } from 'lucide-react';
 import { ChatMessage, HealthFilterSelection, QuickReply, WelfareDocument } from '../types/welfare';
 import { askWelfareAssistant, getAiRuntimeConfig } from '../services/geminiService';
 import {
@@ -256,19 +256,6 @@ export const GuestChatView: React.FC<GuestChatViewProps> = ({
                     onSubmitHealthFilter={handleHealthFilterSubmit}
                     onCompareAllHospitals={handleCompareAllHospitals}
                   />
-                  {msg.sourceTitles && msg.sourceTitles.length > 0 && (
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
-                      <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-slate-400">
-                        <FileText className="h-3 w-3" />
-                        근거 자료:
-                      </span>
-                      {msg.sourceTitles.map((t, i) => (
-                        <span key={i} className="rounded-md bg-slate-100 px-2 py-0.5 text-[11.5px] text-slate-600">
-                          {t}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
                 {showReplies ? (
