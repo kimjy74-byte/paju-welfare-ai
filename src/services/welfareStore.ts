@@ -97,6 +97,7 @@ function readLocalDocuments(): WelfareDocument[] {
     // 기본 시드 문서(장례·통근버스·건강검진 11개 병원)가 구버전이면 최신 공식 데이터로 자동 동기화
     const updatedFuneralSeed = INITIAL_WELFARE_DOCUMENTS.find((d) => d.id === 'funeral-paju-main');
     const updatedShuttleSeed = INITIAL_WELFARE_DOCUMENTS.find((d) => d.id === 'shuttle-paju-2026');
+    const updatedInsuranceSeed = INITIAL_WELFARE_DOCUMENTS.find((d) => d.id === 'insurance-paju-2026');
     const newHospitalSeeds = INITIAL_WELFARE_DOCUMENTS.filter((d) => d.id.startsWith('hospital-2026-'));
     const OLD_SAMPLE_HOSPITAL_IDS = new Set([
       'hospital-ilsan-nhis',
@@ -155,6 +156,12 @@ function readLocalDocuments(): WelfareDocument[] {
       } else {
         next = [...newHospitalSeeds, ...nonSeedDocs];
       }
+      migrated = true;
+    }
+
+    // 신규 복지 항목(직원 단체보험)이 기존 로컬 캐시에 없으면 자동 추가
+    if (updatedInsuranceSeed && !next.some((d: WelfareDocument) => d.id === updatedInsuranceSeed.id)) {
+      next = [...next, updatedInsuranceSeed];
       migrated = true;
     }
 

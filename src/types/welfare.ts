@@ -4,7 +4,8 @@ export type CoreWelfareCategory =
   | '출산·육아'
   | '독감 예방접종'
   | '휴양시설'
-  | '통근 셔틀버스';
+  | '통근 셔틀버스'
+  | '직원 단체보험';
 
 export type UploadCategoryOption = CoreWelfareCategory | '기타(AI 자동 분류)';
 
@@ -15,6 +16,7 @@ export const CORE_CATEGORIES: CoreWelfareCategory[] = [
   '독감 예방접종',
   '휴양시설',
   '통근 셔틀버스',
+  '직원 단체보험',
 ];
 
 export const UPLOAD_CATEGORY_OPTIONS: UploadCategoryOption[] = [
